@@ -4,7 +4,7 @@
 **Autorzy:** Tomasz Broda (`T7hom`), Dawid Leśniak (`Ahuke`)
 **Obszar pilotażowy:** Województwo dolnośląskie (`TERYT 02`, 30 powiatów, powierzchnia $19\,941{,}7\text{ km}^2$)
 **Okres badawczy:** `2025-09-01` – `2025-11-02` (9 tygodni sezonu jesiennego; historia pogody od `2025-08-01`)
-**Status dokumentu:** Wersja robocza v1.0 (obejmuje ukończone zadania `GRZ-01`–`GRZ-13` oraz `GRZ-15`; sekcje `GRZ-14`, `GRZ-16`–`GRZ-21` do uzupełnienia po zamknięciu prac modelowych i integracyjnych)
+**Status dokumentu:** Wersja robocza v1.1 (obejmuje ukończone zadania `GRZ-01`–`GRZ-17`; pozostały dopracowania UI/wdrożeniowe `GRZ-18`–`GRZ-21`, `GRZ-23`–`GRZ-24`)
 
 ---
 
@@ -16,7 +16,7 @@
 4. [Przetwarzanie przestrzenne i inżynieria cech _Point-in-Time_](#4-przetwarzanie-przestrzenne-i-inżynieria-cech-point-in-time)
 5. [Eksploracyjna analiza danych (EDA) i efekt opóźnienia opad–zbiory](#5-eksploracyjna-analiza-danych-eda-i-efekt-opóźnienia-opadzbiory)
 6. [Protokół ewaluacji, podział czasowy i modele odniesienia (Baseline)](#6-protokół-ewaluacji-podział-czasowy-i-modele-odniesienia-baseline)
-7. [Modelowanie uczenia maszynowego i ewaluacja końcowa _(w trakcie prac)_](#7-modelowanie-uczenia-maszynowego-i-ewaluacja-końcowa-w-trakcie-prac)
+7. [Modelowanie uczenia maszynowego i ewaluacja końcowa](#7-modelowanie-uczenia-maszynowego-i-ewaluacja-końcowa)
 8. [Architektura aplikacji interaktywnej (Streamlit)](#8-architektura-aplikacji-interaktywnej-streamlit)
 9. [Ograniczenia badania, wnioski i planowane rozszerzenia](#9-ograniczenia-badania-wnioski-i-planowane-rozszerzenia)
 
@@ -174,33 +174,64 @@ _(Dodatkowo zdefiniowano podział 3-częściowy do strojenia hiperparametrów: T
 
 ---
 
-## 7. Modelowanie uczenia maszynowego i ewaluacja końcowa _(w trakcie prac)_
+## 7. Modelowanie uczenia maszynowego i ewaluacja końcowa
 
-> **Sekcja przygotowana pod uzupełnienie po zakończeniu `[GRZ-14]` oraz `[GRZ-17]`:**
->
-> - `[ ]` Opis wytrenowanego pipeline'u ML (`[GRZ-14]` – model bazowy dla kategorii `"all"`, transformacje fitowane na `Train`, zapis artefaktu modelu).
-> - `[ ]` Zestawienie metryk modelu ML (MAE, RMSE, Spearman $\rho$, Macro-F1, macierz pomyłek) z wynikami baseline'u z Rozdziału 6 na tym samym zbiorze testowym ($N = 127$).
-> - `[ ]` Analiza błędów na odłożonych danych oraz ważność cech (_feature importance_) – ocena wkładu cech leśnych BDL vs cech meteorologicznych (`[GRZ-17]`).
-> - `[ ]` Ocena hipotezy o przemieszczaniu się fali wysypu w przestrzeni (tylko jeśli pokrycie czasowo-przestrzenne powiatów w próbie pozwala na wiarygodną ocenę).
+### 7.1. Architektura kompletnego potoku (`[GRZ-14]`, `rf_pipeline_v1.0`)
+W module `src/model_pipeline.py` (skrypt `scripts/train_model.py`) wytrenowano i zapisano dwa samowystarczalne potoki `sklearn.pipeline.Pipeline` (`models/rf_yield_pipeline.joblib` dla regresji oraz `models/rf_abundance_pipeline.joblib` dla klasyfikacji), dopasowywane **wyłącznie na zbiorze treningowym (`Train`, $N = 386$)** bez jakiegokolwiek dostrajania do zbioru testowego (`retuned_on_test = False`):
+
+1. **`DomainFeatureProcessor`:** blokuje rekordy demonstracyjne (`is_demo == True`) i kolumny post-hoc, wylicza wygładzone statystyki powiatowe (*Empirical Bayes Target Encoding*, `smoothing = 1.0`, z bezpiecznym fallbackiem dla powiatów nieobecnych w treningu: `0217`, `0262`) oraz cechy różnicowe 2. i 3. tygodnia opadów (`precip_slice_8_14d_mm`, `precip_slice_15_21d_mm`, `forest_x_precip_21d`).
+2. **`ColumnTransformer`:** dla cech liczbowych stosuje `SimpleImputer(strategy="median", add_indicator=True)`, dzięki czemu `80` rekordów z powiatów bez profilu taksacyjnego BDL otrzymuje jawne flagi braków (`missingindicator_*`) i **nigdy nie jest mylonych z lasem o `0,0%` udziale sosny czy dębu**; cechy kategoryczne koduje przez `OneHotEncoder(handle_unknown="ignore")`.
+3. **Estymatory końcowe:** `RandomForestRegressor(n_estimators=200, max_depth=5, min_samples_leaf=2, max_features=0.6)` oraz `RandomForestClassifier(n_estimators=100, max_depth=4, class_weight=...)`.
+
+### 7.2. Wyniki modelu na odłożonym zbiorze testowym ($N = 127$, `2025-10-13` – `2025-11-02`)
+
+| Zadanie | Model | MAE `[szt./h]` | RMSE `[szt./h]` | Spearman $\rho$ | Macro-F1 | Weighted-F1 |
+|---|---|---:|---:|---:|---:|---:|
+| **Regresja** | **RandomForestRegressor (`rf_yield_pipeline`)** | **`14,669`** | **`22,292`** | **`+0,3662`** | — | — |
+| **Regresja** | GradientBoostingRegressor (porównawczy) | `14,793` | `22,536` | `+0,3500` | — | — |
+| **Regresja** | _Baseline: Powiat Historical Mean_ | _`15,286`_ | _`23,348`_ | _`+0,3156`_ | — | — |
+| **Regresja** | _Baseline: Global Mean (`16,55 szt./h`)_ | _`15,726`_ | _`23,746`_ | _`0,0000`_ | — | — |
+| **Klasyfikacja** | **RandomForestClassifier (`rf_abundance_pipeline`)** | — | — | — | **`0,4518`** | **`0,4655`** |
+| **Klasyfikacja** | _Baseline: Powiat Historical Majority_ | — | — | — | _`0,3918`_ | _`0,3884`_ |
+| **Klasyfikacja** | _Baseline: Majority Class (`SREDNIO`)_ | — | — | — | _`0,2065`_ | _`0,2781`_ |
+
+- **Wkład cech (Top Feature Importances):** najwyższą ważność w regresorze uzyskały zmienne pogodowo-glebowe (`wind_speed_mean_7d_kmh`, `precip_slice_15_21d_mm`, `precip_lag_14d_mm`, `temp_min_lag_3d_c`, `temp_min_night_c`, `soil_temperature_0_7cm_c`) w połączeniu z wygładzoną historią powiatu (`county_hist_mean_smoothed`, `county_hist_wysyp_rate`).
+
+### 7.3. Analiza błędów po horyzontach, klasach i regionach (`[GRZ-17]`)
+
+Szczegółowa ewaluacja zapisana w [`docs/model_evaluation_and_errors.md`](model_evaluation_and_errors.md) i [`data/processed/heldout_error_analysis.json`](../data/processed/heldout_error_analysis.json) ujawniła kluczowe granice zaufania do modelu:
+
+1. **Degradacja wzdłuż horyzontu ($H = 1, 2, 3$ dni, wejście Point-in-Time z `[GRZ-15]`):**
+   - **`H = 1` dzień:** MAE = **`14,669`**, Spearman = **`+0,3662`**, Macro-F1 = **`0,4518`** (pokonuje wszystkie baseline'y).
+   - **`H = 2` dni:** MAE = `14,707`, Spearman = `+0,3567`, Macro-F1 = **`0,3686`** *(spada poniżej baseline'u powiatowego `0,3918`)*.
+   - **`H = 3` dni:** MAE = `15,161`, Spearman = `+0,2993`, Macro-F1 = **`0,3809`** *(spada poniżej baseline'u powiatowego `0,3918`)*.
+   - *Wniosek:* klasyfikator był trenowany na odcięciu $H=1$ i **poprawia baseline wyłącznie dla prognozy na kolejny dzień ($H=1$)**.
+2. **Kompresja wariancji według klas (`BRAK / SREDNIO / WYSYP`):**
+   - Model jest najdokładniejszy w środkowej klasie **`SREDNIO`** ($N = 57$, **MAE = `6,19 szt./h`**).
+   - Dla klasy **`BRAK`** ($N = 15$) MAE wynosi `12,37 szt./h` (lekkie zawyżanie), a dla skrajnych wysypów **`WYSYP`** ($N = 55$) MAE rośnie do **`24,08 szt./h`** — drzewa o głębokości `5` zaniżają ekstremalne zgłoszenia `100,0 szt./h` (m.in. w `0213 powiat milicki`, $N = 25$, `MAE = 27,21 szt./h`) do przedziału `18–22 szt./h`.
+3. **Pokrycie regionalne i hipoteza fali wysypu:**
+   - W okresie testowym wystąpiło **`21 / 30` powiatów**, a **`9` powiatów** nie miało ani jednej obserwacji testowej. Ze względu na braki czasowo-przestrzenne w `9` powiatach oraz koncentrację `42,50%` danych w 3 powiatach, **pokrycie danych z jednego sezonu nie pozwala na wiarygodne potwierdzenie ani odrzucenie hipotezy o przestrzennym przemieszczaniu się fali wysypu**.
+4. **Kalibracja i niepewność:**
+   - Surowy wynik regresji (`predicted_yield_pcs_per_h`), heurystyczny wskaźnik `confidence_score` (`0,0–1,0`) oraz głosy drzew klasyfikatora **nie stanowią skalibrowanego prawdopodobieństwa** zdarzenia.
 
 ---
 
 ## 8. Architektura aplikacji interaktywnej (Streamlit)
 
-Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/geo_utils.py`, `src/config.py`) realizuje interaktywny pulpit przestrzenny oparty na PyDeck i kontrakcie danych (`docs/data_contract.md`).
+Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/prediction_service.py`, `src/geo_utils.py`, `src/config.py`) realizuje interaktywny pulpit przestrzenny oparty na PyDeck i kontrakcie danych (`docs/data_contract.md`).
 
-### Funkcjonalności zrealizowane (`[GRZ-02]`, `[GRZ-05]`, `[GRZ-12]`):
+### Funkcjonalności zrealizowane (`[GRZ-02]`, `[GRZ-05]`, `[GRZ-12]`, `[GRZ-16]`, `[GRZ-17]`):
 
-- **Tryb rzeczywistych obserwacji (`N = 513`, `is_demo = False`):** mapa 30 powiatów Dolnego Śląska z kolorowaniem według średniej wydajności (`observed_yield`) lub pokrycia raportami (`report_coverage`).
-- **Jawna obsługa braku danych:** powiaty bez zgłoszeń (`0217` strzeliński i `0262` m. Legnica w widoku całego sezonu) wyświetlane są jako `BRAK DANYCH` (`NULL`), a nie `0,0 szt./h`.
-- **Ochrona przed pozorną dokładnością:** warstwa punktowa na mapie prezentuje wyłącznie `479` precyzyjnych lokalizacji (`point_precise`), bez sztucznego rysowania punktów dla `34` raportów powiatowych (`county_aggregate`).
-- **Interaktywne filtrowanie i inspekcja 1:1:** filtry zakresu dat, gatunku obserwacji, pojedynczego powiatu oraz promienia od miasta startowego wraz z podglądem źródłowych rekordów 1:1 z tabel `reports.parquet` / `features.parquet`.
+- **Mapa prognoz ML i integracja potoku (`[GRZ-16]`):** zintegrowano generator wejścia Point-in-Time (`[GRZ-15]`) z zapisanymi potokami `.joblib` (`[GRZ-14]`). Aplikacja obsługuje **`4 500` prekomputowanych prognoz** (`data/processed/predictions.csv`, `2025-10-13` – `2025-11-06`, `H = 1`) oraz przeliczanie na żywo dla horyzontów `H = 1..3` dni.
+- **Ścisłe rozdzielenie źródeł i skala `szt./h`:** wyraźne rozróżnienie etykiet `[WYNIK ML]`, `[WYNIK REGUŁOWY]`, `[OBSERWACJE TERENOWE]` i `[DANE DEMONSTRACYJNE (MOCK)]`; obszary o niepełnej historii otrzymują status `NIEDOSTEPNY` (`NULL`) zamiast sztucznej predykcji.
+- **Tryb rzeczywistych obserwacji (`N = 513`, `is_demo = False`, `[GRZ-12]`):** mapa 30 powiatów z kolorowaniem według wydajności lub pokrycia raportami, obsługą `BRAK DANYCH` (`0217`, `0262`), warstwą wyłącznie `479` precyzyjnych lokalizacji (`point_precise`) oraz inspekcją 1:1 rekordów źródłowych.
+- **Uczciwa komunikacja ograniczeń (`[GRZ-17]`):** panel metadanych modelu w `app.py` jawnie informuje o próbie testowej (`N = 127`, `21/30` powiatów), spadku klasyfikatora poniżej baseline'u dla `H = 2–3` dni oraz nieskalibrowanym charakterze wskaźnika `Pewność`.
 
-### Funkcjonalności w budowie / kolejce Sprintu 2–3:
+### Funkcjonalności w budowie / kolejce końcowej:
 
-- `[ ]` Podpięcie wytrenowanego modelu ML i wejścia `src/inference_features.py` do mapy prognoz (`[GRZ-16]`).
-- `[ ]` Panel informacji o wyniku, pewności siedliskowej i jakości danych (`[GRZ-18]`).
+- `[ ]` Rozbudowa panelu informacji o wyniku i jakości danych (`[GRZ-18]`).
 - `[ ]` Ranking obszarów w zadanym promieniu (`[GRZ-21]`).
+- `[ ]` Odświeżanie danych przed demonstracją, test wdrożenia i pełna weryfikacja przepływu (`[GRZ-19]`, `[GRZ-20]`, `[GRZ-23]`, `[GRZ-24]`).
 
 ---
 

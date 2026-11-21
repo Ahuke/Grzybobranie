@@ -87,9 +87,19 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         self.assertIsNone(w_0264["soil_moisture_0_7cm_m3m3"])
 
     def test_prod_fallback_to_demo_when_processed_incomplete(self) -> None:
-        bundle = load_dataset_bundle("prod")
-        self.assertEqual(bundle.env_mode, "demo")
-        self.assertTrue(bundle.is_fallback_to_demo)
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as empty_dir:
+            bundle = load_dataset_bundle("prod", processed_dir=Path(empty_dir))
+            self.assertEqual(bundle.env_mode, "demo")
+            self.assertTrue(bundle.is_fallback_to_demo)
+
+        # Po wygenerowaniu data/processed/predictions.csv ([GRZ-16]) tryb prod działa w pełni bez fallbacku
+        prod_bundle = load_dataset_bundle("prod")
+        self.assertEqual(prod_bundle.env_mode, "prod")
+        self.assertFalse(prod_bundle.is_fallback_to_demo)
+        self.assertGreater(len(prod_bundle.predictions), 1000)
+        self.assertTrue(all(not p["is_demo"] for p in prod_bundle.predictions))
 
     def test_real_region_boundaries_and_crs_grz05(self) -> None:
         """Weryfikuje rzeczywiste granice 30 powiatów w EPSG:4326 ([GRZ-05])."""
@@ -837,6 +847,467 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         # Sprawdzenie słownika etykiet filtra gatunku obserwacji
         self.assertIn("mieszane", OBSERVATION_SPECIES_FILTER_LABELS)
         self.assertIn("__NULL__", OBSERVATION_SPECIES_FILTER_LABELS)
+
+    def test_first_model_and_complete_pipeline_grz14(self) -> None:
+        """
+        Weryfikuje wszystkie 5 warunków ukończenia zadania [GRZ-14]:
+        1. Trening uruchamia się z udokumentowanego polecenia (`python scripts/train_model.py`).
+        2. Model porównano z baseline (oraz wariantami Gradient Boosting) na tym samym podziale czasowym
+           (`primary_split_train_test`: 386 Train / 127 Test).
+        3. Zapisany artefakt (`.joblib`) obejmuje potrzebne kodowanie kategorii i obsługę braków (`NULL != 0.0`).
+        4. Metadane (`models/model_metadata.json`, `models/feature_list.json`) podają wersję danych, daty treningu,
+           cechy, cel oraz jednostkę wyniku (`szt./h`).
+        5. Przykład predykcji (`python scripts/predict_example.py` / `predict_with_saved_pipelines`) daje się
+           wykonać bez uruchamiania całego treningu na danych z `models/example_input.json`.
+        """
+        import json
+        import joblib
+        import pandas as pd
+        from src.config import MODELS_DIR
+        from src.model_pipeline import (
+            DomainFeatureProcessor,
+            FORBIDDEN_LEAKAGE_COLS,
+            RAW_INPUT_FEATURES,
+            predict_with_saved_pipelines,
+        )
+
+        reg_joblib = MODELS_DIR / "rf_yield_pipeline.joblib"
+        clf_joblib = MODELS_DIR / "rf_abundance_pipeline.joblib"
+        meta_path = MODELS_DIR / "model_metadata.json"
+        feat_list_path = MODELS_DIR / "feature_list.json"
+        ex_in_json = MODELS_DIR / "example_input.json"
+        ex_in_csv = MODELS_DIR / "example_input.csv"
+        ex_out_json = MODELS_DIR / "example_output.json"
+        ex_out_csv = MODELS_DIR / "example_output.csv"
+        eval_json = PROCESSED_DIR / "model_evaluation.json"
+        doc_path = ROOT_DIR / "docs" / "model_training.md"
+        train_script = ROOT_DIR / "scripts" / "train_model.py"
+        pred_script = ROOT_DIR / "scripts" / "predict_example.py"
+
+        for p in (
+            reg_joblib,
+            clf_joblib,
+            meta_path,
+            feat_list_path,
+            ex_in_json,
+            ex_in_csv,
+            ex_out_json,
+            ex_out_csv,
+            eval_json,
+            doc_path,
+            train_script,
+            pred_script,
+        ):
+            self.assertTrue(p.exists(), f"Brak wymaganego pliku [GRZ-14]: {p}")
+
+        # 1 & 4. Weryfikacja metadanych: wersja danych, daty treningu, cechy, cel, jednostka wyniku
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        self.assertEqual(meta["training_command"], "python scripts/train_model.py")
+        self.assertEqual(meta["prediction_example_command"], "python scripts/predict_example.py")
+
+        data_ver = meta["data_version"]
+        self.assertEqual(data_ver["source_file"], "data/processed/features.parquet")
+        self.assertEqual(len(data_ver["source_sha256"]), 64)
+        self.assertEqual(data_ver["total_valid_observations"], 513)
+        self.assertEqual(data_ver["train_observations"], 386)
+        self.assertEqual(data_ver["test_observations"], 127)
+        self.assertFalse(data_ver["is_demo_records_present"])
+
+        t_dates = meta["training_dates"]
+        self.assertEqual(t_dates["split_cutoff_date"], "2025-10-12")
+        self.assertEqual(t_dates["train_date_min"], "2025-09-01")
+        self.assertEqual(t_dates["train_date_max"], "2025-10-12")
+        self.assertEqual(t_dates["test_date_min"], "2025-10-13")
+        self.assertEqual(t_dates["test_date_max"], "2025-11-02")
+        self.assertEqual(t_dates["anti_leakage_verified"]["report_id_overlap_train_test"], 0)
+        self.assertTrue(t_dates["anti_leakage_verified"]["temporal_gap_strictly_positive"])
+        self.assertTrue(t_dates["anti_leakage_verified"]["matches_grz13_split_metadata_1_to_1"])
+
+        target_info = meta["target"]
+        self.assertEqual(target_info["primary_regression_target"], "yield_pcs_per_h")
+        self.assertEqual(target_info["predicted_output_column"], "predicted_yield_pcs_per_h")
+        self.assertEqual(target_info["target_unit"], "szt./h")
+        self.assertEqual(target_info["secondary_classification_target"], "abundance_class")
+
+        feat_list = json.loads(feat_list_path.read_text(encoding="utf-8"))
+        self.assertEqual(feat_list["raw_input_features"], RAW_INPUT_FEATURES)
+        self.assertEqual(len(FORBIDDEN_LEAKAGE_COLS.intersection(set(RAW_INPUT_FEATURES))), 0)
+        self.assertGreaterEqual(len(feat_list["regression_top_15_feature_importances"]), 10)
+
+        # 2. Weryfikacja porównania z baseline na tym samym podziale
+        comp = meta["evaluation_and_baseline_comparison"]
+        reg_comp = comp["regression_comparison_on_test"]
+        cls_comp = comp["classification_comparison_on_test"]
+
+        rf_reg_test = reg_comp["random_forest_regressor_primary"]["test_metrics"]
+        base_mean_test = reg_comp["baseline_global_mean"]["test_metrics"]
+        base_pow_test = reg_comp["baseline_powiat_historical_mean"]["test_metrics"]
+
+        self.assertEqual(rf_reg_test["sample_count"], 127)
+        self.assertEqual(base_mean_test["sample_count"], 127)
+        self.assertLess(rf_reg_test["mae_pcs_per_h"], base_mean_test["mae_pcs_per_h"])
+        self.assertLess(rf_reg_test["mae_pcs_per_h"], base_pow_test["mae_pcs_per_h"])
+        self.assertLess(rf_reg_test["rmse_pcs_per_h"], base_pow_test["rmse_pcs_per_h"])
+        self.assertGreater(rf_reg_test["spearman_rho"], base_pow_test["spearman_rho"])
+        self.assertGreater(rf_reg_test["spearman_rho"], 0.30)
+
+        rf_cls_test = cls_comp["random_forest_classifier_primary"]["test_metrics"]
+        base_maj_test = cls_comp["baseline_majority_class"]["test_metrics"]
+        base_pow_maj_test = cls_comp["baseline_powiat_historical_majority"]["test_metrics"]
+
+        self.assertGreater(rf_cls_test["macro_f1"], base_maj_test["macro_f1"])
+        self.assertGreater(rf_cls_test["macro_f1"], base_pow_maj_test["macro_f1"])
+        self.assertGreaterEqual(rf_cls_test["macro_f1"], 0.42)
+
+        # 3 & 5. Weryfikacja artefaktów .joblib, kodowania kategorii, obsługi braków i predykcji bez treningu
+        reg_pipe = joblib.load(reg_joblib)
+        clf_pipe = joblib.load(clf_joblib)
+        self.assertIn("domain_fe", reg_pipe.named_steps)
+        self.assertIn("preprocessor", reg_pipe.named_steps)
+        self.assertIn("model", reg_pipe.named_steps)
+
+        # Sprawdzenie obecności missingindicator_ dla braków BDL w ColumnTransformer
+        encoded_names = list(reg_pipe.named_steps["preprocessor"].get_feature_names_out())
+        self.assertTrue(any("missingindicator_" in name for name in encoded_names))
+        self.assertTrue(any("dominant_moisture_type_" in name for name in encoded_names))
+
+        # Blokada bezpieczeństwa przed treningiem/predykcją na danych demonstracyjnych (is_demo=True)
+        with self.assertRaises(ValueError):
+            DomainFeatureProcessor().transform([{"area_id": "0201", "is_demo": True}])
+
+        # Wykonanie predykcji z zapisanego potoku bez uruchamiania treningu
+        ex_inputs = json.loads(ex_in_json.read_text(encoding="utf-8"))
+        self.assertEqual(len(ex_inputs), 5)
+        # Rekord #3 (0218) ma braki BDL = None, a rekord #4 (0217) to powiat nieobecny w treningu
+        self.assertIsNone(ex_inputs[2]["pine_share_pct"])
+        self.assertEqual(ex_inputs[3]["area_id"], "0217")
+
+        live_preds = predict_with_saved_pipelines(ex_inputs)
+        saved_preds = json.loads(ex_out_json.read_text(encoding="utf-8"))
+        self.assertEqual(len(live_preds), 5)
+        self.assertEqual(len(saved_preds), 5)
+        for live, saved in zip(live_preds, saved_preds):
+            self.assertEqual(live.keys(), saved.keys())
+            for k in saved:
+                if k == "predicted_yield_pcs_per_h":
+                    self.assertAlmostEqual(float(live[k]), float(saved[k]), places=2)
+                elif k == "class_probabilities":
+                    self.assertEqual(live[k].keys(), saved[k].keys())
+                    for cls_name in saved[k]:
+                        self.assertAlmostEqual(float(live[k][cls_name]), float(saved[k][cls_name]), places=2)
+                else:
+                    self.assertEqual(live[k], saved[k])
+
+        for pred in live_preds:
+            self.assertGreaterEqual(pred["predicted_yield_pcs_per_h"], 0.0)
+            self.assertEqual(pred["target_unit"], "szt./h")
+            self.assertIn(pred["abundance_class"], ("BRAK", "SREDNIO", "WYSYP"))
+            self.assertIn(pred["abundance_class_classifier"], ("BRAK", "SREDNIO", "WYSYP"))
+            self.assertFalse(pred["is_demo"])
+
+    def test_prediction_input_builder_grz15(self) -> None:
+        """
+        Weryfikuje budowanie wejścia do prognoz [GRZ-15]:
+        1. Nazwy, jednostki i typy cech zgadzają się z tabelą treningową (`features.parquet`).
+        2. Rekordy zawierają jawne `issued_at` i `target_date` dla horyzontów 1–3 dni.
+        3. Przyszła rzeczywista pogoda (`date > issued_at`) nie jest używana w historycznej symulacji.
+        4. Niepełna historia zwraca `NULL` zamiast `0.0` i oznacza `PARTIAL_HISTORY`.
+        5. Obszar spoza pokrycia (`9999`) jest poprawnie blokowany lub oznaczany jako `OUT_OF_COVERAGE`.
+        """
+        import json
+        import pandas as pd
+        from src.features import FEATURE_DICTIONARY
+        from src.inference_features import (
+            MODEL_INPUT_FEATURE_COLUMNS,
+            RegionOutOfCoverageError,
+            build_prediction_input_row,
+            build_prediction_inputs_batch,
+            load_inference_reference_data,
+        )
+
+        sample_parquet = PROCESSED_DIR / "prediction_inputs_sample.parquet"
+        report_json = PROCESSED_DIR / "prediction_inputs_quality_report.json"
+        doc_path = ROOT_DIR / "docs" / "prediction_input_contract.md"
+
+        self.assertTrue(sample_parquet.exists(), "Brak prediction_inputs_sample.parquet")
+        self.assertTrue(report_json.exists(), "Brak prediction_inputs_quality_report.json")
+        self.assertTrue(doc_path.exists(), "Brak docs/prediction_input_contract.md")
+
+        df_train = pd.read_parquet(PROCESSED_DIR / "features.parquet")
+        df_sample = pd.read_parquet(sample_parquet)
+
+        # 1. Nazwy i typy cech zgodne z pipeline'em treningowym
+        self.assertEqual(len(df_sample), 90)  # 30 powiatów * 3 horyzonty
+        for col in MODEL_INPUT_FEATURE_COLUMNS:
+            self.assertIn(col, df_sample.columns)
+            self.assertIn(col, df_train.columns)
+            self.assertIn(col, FEATURE_DICTIONARY)
+            if FEATURE_DICTIONARY[col]["type"] in ("float64", "float64 (nullable)"):
+                self.assertEqual(str(df_sample[col].dtype), "float64")
+
+        # 2. Sprawdzenie dat wystawienia i docelowych dla horyzontów 1, 2, 3
+        self.assertTrue((df_sample["issued_at"] == "2025-10-18").all())
+        self.assertTrue((df_sample["feature_cutoff_date"] == "2025-10-18").all())
+        self.assertEqual(
+            sorted(df_sample["target_date"].unique().tolist()),
+            ["2025-10-19", "2025-10-20", "2025-10-21"],
+        )
+
+        # 3. Brak wycieku przyszłej rzeczywistej pogody
+        forest_lookup, weather_lookup = load_inference_reference_data()
+        truncated_weather = {k: v for k, v in weather_lookup.items() if k[1] <= "2025-10-18"}
+
+        df_full = build_prediction_inputs_batch(
+            issued_at="2025-10-18",
+            horizons=(1, 2, 3),
+            region_ids=("0201", "0208", "0218"),
+            forest_lookup=forest_lookup,
+            weather_lookup=weather_lookup,
+        )
+        df_trunc = build_prediction_inputs_batch(
+            issued_at="2025-10-18",
+            horizons=(1, 2, 3),
+            region_ids=("0201", "0208", "0218"),
+            forest_lookup=forest_lookup,
+            weather_lookup=truncated_weather,
+        )
+        pd.testing.assert_frame_equal(
+            df_full[MODEL_INPUT_FEATURE_COLUMNS],
+            df_trunc[MODEL_INPUT_FEATURE_COLUMNS],
+        )
+
+        # 4. Niepełna historia (2025-08-10: archiwum od 2025-08-01 -> okno 14d i 21d muszą być NULL)
+        row_partial = build_prediction_input_row(
+            region_id="0201",
+            issued_at="2025-08-10",
+            horizon_days=2,
+            forest_lookup=forest_lookup,
+            weather_lookup=weather_lookup,
+        )
+        self.assertEqual(row_partial["history_completeness"], "PARTIAL_HISTORY")
+        self.assertEqual(row_partial["missing_weather_days_21d"], 11)
+        self.assertIsNotNone(row_partial["precip_lag_7d_mm"])
+        self.assertIsNone(row_partial["precip_lag_14d_mm"])
+        self.assertIsNone(row_partial["precip_lag_21d_mm"])
+
+        # 5. Obszar spoza pokrycia
+        with self.assertRaises(RegionOutOfCoverageError):
+            build_prediction_input_row(
+                region_id="9999",
+                issued_at="2025-10-18",
+                horizon_days=1,
+                forest_lookup=forest_lookup,
+                weather_lookup=weather_lookup,
+            )
+
+        row_ooc = build_prediction_input_row(
+            region_id="9999",
+            issued_at="2025-10-18",
+            horizon_days=1,
+            forest_lookup=forest_lookup,
+            weather_lookup=weather_lookup,
+            allow_out_of_coverage=True,
+        )
+        self.assertFalse(row_ooc["is_region_covered"])
+        self.assertEqual(row_ooc["history_completeness"], "OUT_OF_COVERAGE")
+
+        # Raport jakości z CLI
+        rep = json.loads(report_json.read_text(encoding="utf-8"))
+        self.assertEqual(rep["rows_generated"], 90)
+        self.assertTrue(rep["edge_case_checks"]["future_weather_leakage_test"]["identical_features_without_future_weather"])
+
+    def test_model_predictions_map_integration_grz16(self) -> None:
+        """
+        Weryfikuje wszystkie 5 warunków ukończenia zadania [GRZ-16] (Połączenie modelu z mapą prognoz):
+        1. Zmiana daty lub obszaru uruchamia właściwą predykcję (na żywo z `.joblib`) albo wybiera
+           przygotowany wynik z `data/processed/predictions.csv`.
+        2. Mapa (GeoJSON) zawiera skalę kolorów zgodną z jednostką wyniku (`szt./h`), datę docelową,
+           datę odcięcia, jednostkę i źródło.
+        3. Obszary bez wystarczających danych (np. niepełna 21-dniowa historia pogodowa dla `2025-08-11`)
+           są jawnie oznaczane jako `NIEDOSTEPNY` (`predicted_yield_pcs_per_h = None`).
+        4. Dane demonstracyjne (`DEMO_MOCK`), wynik regułowy (`RULE_BASED_INDEX`) i wynik ML (`ML_MODEL`)
+           są ściśle rozdzielone i nie są mylone.
+        5. Wartości na mapie (`enriched_geojson`) są w 100% zgodne 1:1 z bezpośrednim wywołaniem
+           zapisanego potoku `.joblib` dla wielu powiatów (w tym bez BDL `0218` i bez raportów `0217`).
+        """
+        import json
+        from src.config import ABUNDANCE_CLASSES, PREDICTION_SOURCE_METADATA, YIELD_COLOR_SCALE_BINS
+        from src.geo_utils import yield_pcs_per_h_to_rgba
+        from src.prediction_service import (
+            generate_predictions_for_date,
+            load_precomputed_predictions_df,
+            verify_map_predictions_against_direct_model,
+        )
+
+        preds_csv = PROCESSED_DIR / "predictions.csv"
+        ver_report_path = PROCESSED_DIR / "predictions_verification_report.json"
+        doc_path = ROOT_DIR / "docs" / "map_predictions_integration.md"
+
+        self.assertTrue(preds_csv.exists(), "Brak data/processed/predictions.csv")
+        self.assertTrue(ver_report_path.exists(), "Brak data/processed/predictions_verification_report.json")
+        self.assertTrue(doc_path.exists(), "Brak docs/map_predictions_integration.md")
+
+        areas_geojson, areas_by_id = load_areas_geojson(PROCESSED_DIR / "areas.geojson")
+        precomputed_df = load_precomputed_predictions_df(preds_csv)
+        self.assertIsNotNone(precomputed_df)
+        self.assertEqual(len(precomputed_df), 4500)
+        self.assertFalse(precomputed_df["is_demo"].any())
+
+        # 1a. Data z zakresu prekomputowanego (2025-10-19, H=1) wybiera gotowy wynik z predictions.csv
+        res_oct19 = generate_predictions_for_date(
+            target_date="2025-10-19",
+            horizon_days=1,
+            species_filter="all",
+            prediction_engine="ML_MODEL",
+            areas_by_id=areas_by_id,
+            precomputed_df=precomputed_df,
+        )
+        self.assertTrue(res_oct19["used_precomputed_csv"])
+        self.assertEqual(res_oct19["available_count"], 30)
+        self.assertEqual(res_oct19["unavailable_count"], 0)
+        self.assertEqual(res_oct19["target_unit"], "szt./h")
+        self.assertEqual(res_oct19["target_date"], "2025-10-19")
+        self.assertEqual(res_oct19["issued_at"], "2025-10-18")
+        self.assertFalse(res_oct19["is_demo"])
+
+        # 1b. Zmiana daty (2025-10-05) i gatunku (borowik_szlachetny) uruchamia predykcję na żywo z .joblib
+        res_oct05 = generate_predictions_for_date(
+            target_date="2025-10-05",
+            horizon_days=2,
+            species_filter="borowik_szlachetny",
+            prediction_engine="ML_MODEL",
+            areas_by_id=areas_by_id,
+            precomputed_df=precomputed_df,
+            region_filter="0206",
+        )
+        self.assertFalse(res_oct05["used_precomputed_csv"])
+        self.assertEqual(res_oct05["in_filter_count"], 1)
+        self.assertEqual(res_oct05["available_count"], 1)
+        self.assertNotEqual(
+            res_oct19["records_by_area"]["0206"]["predicted_yield_pcs_per_h"],
+            res_oct05["records_by_area"]["0206"]["predicted_yield_pcs_per_h"],
+        )
+
+        # 2. Skala kolorów zgodna z jednostką szt./h i poprawne atrybuty GeoJSON
+        self.assertEqual(len(YIELD_COLOR_SCALE_BINS), 5)
+        rgba_high, lbl_high = yield_pcs_per_h_to_rgba(32.5)
+        self.assertIn("szt./h", lbl_high)
+        self.assertEqual(rgba_high, [20, 83, 45, 220])
+        rgba_none, lbl_none = yield_pcs_per_h_to_rgba(None)
+        self.assertEqual(rgba_none, ABUNDANCE_CLASSES["NIEDOSTEPNY"]["rgba"])
+
+        geo_oct19 = enrich_geojson_with_predictions(
+            areas_geojson, res_oct19["records_by_area"], color_mode="yield_scale"
+        )
+        feat_0201 = [f for f in geo_oct19["features"] if f["properties"]["area_id"] == "0201"][0]["properties"]
+        self.assertEqual(feat_0201["target_date"], "2025-10-19")
+        self.assertEqual(feat_0201["prediction_source"], "ML_MODEL")
+        self.assertEqual(feat_0201["prediction_source_badge"], "WYNIK ML")
+        self.assertIn("szt./h", feat_0201["predicted_yield_label"])
+        self.assertIn("2025-10-19", feat_0201["tooltip_sub"])
+
+        # 3. Obszary bez wystarczających danych (niepełna 21d historia dla 2025-08-11) są NIEDOSTĘPNE
+        res_unavail = generate_predictions_for_date(
+            target_date="2025-08-11",
+            horizon_days=1,
+            species_filter="all",
+            prediction_engine="ML_MODEL",
+            areas_by_id=areas_by_id,
+            precomputed_df=precomputed_df,
+        )
+        self.assertEqual(res_unavail["available_count"], 0)
+        self.assertEqual(res_unavail["unavailable_count"], 30)
+        geo_unavail = enrich_geojson_with_predictions(
+            areas_geojson, res_unavail["records_by_area"], color_mode="yield_scale"
+        )
+        feat_unavail_0201 = [f for f in geo_unavail["features"] if f["properties"]["area_id"] == "0201"][0]["properties"]
+        self.assertIsNone(feat_unavail_0201["predicted_yield_pcs_per_h"])
+        self.assertEqual(feat_unavail_0201["abundance_class"], "NIEDOSTEPNY")
+        self.assertFalse(feat_unavail_0201["is_available"])
+        self.assertEqual(feat_unavail_0201["fill_color"], ABUNDANCE_CLASSES["NIEDOSTEPNY"]["rgba"])
+
+        # 4. Rozdzielenie: ML_MODEL vs RULE_BASED_INDEX vs DEMO_MOCK
+        res_rule = generate_predictions_for_date(
+            target_date="2025-10-19",
+            horizon_days=1,
+            species_filter="all",
+            prediction_engine="RULE_BASED_INDEX",
+            areas_by_id=areas_by_id,
+        )
+        self.assertEqual(res_rule["prediction_engine"], "RULE_BASED_INDEX")
+        self.assertEqual(res_rule["model_version"], "RULE_SUITABILITY_INDEX_v1.0")
+        self.assertNotEqual(res_rule["model_version"], res_oct19["model_version"])
+        self.assertIn("ML_MODEL", PREDICTION_SOURCE_METADATA)
+        self.assertIn("RULE_BASED_INDEX", PREDICTION_SOURCE_METADATA)
+        self.assertIn("DEMO_MOCK", PREDICTION_SOURCE_METADATA)
+
+        # 5. Bezpośrednia weryfikacja 1:1 wartości na mapie z wywołaniem .joblib (6 powiatów w tym 0218 i 0217)
+        ver_map = verify_map_predictions_against_direct_model(
+            enriched_geojson=geo_oct19,
+            target_date="2025-10-19",
+            horizon_days=1,
+            species_filter="all",
+            sample_area_ids=("0201", "0206", "0208", "0213", "0218", "0217"),
+        )
+        self.assertTrue(ver_map["all_match"], f"Rozbieżność mapy z bezpośrednim modelem: {ver_map}")
+        self.assertEqual(ver_map["checked_counties_count"], 6)
+
+        saved_report = json.loads(ver_report_path.read_text(encoding="utf-8"))
+        self.assertTrue(saved_report["verification_map_vs_direct_model_precomputed_2025_10_19_all"]["all_match"])
+        self.assertTrue(saved_report["verification_map_vs_direct_model_live_h2_2025_10_25_borowik"]["all_match"])
+        self.assertTrue(saved_report["source_separation_check"]["sources_strictly_separated"])
+
+    def test_heldout_evaluation_and_error_analysis_grz17(self) -> None:
+        """
+        Weryfikuje końcową ocenę modelu i analizę błędów [GRZ-17]:
+        - obecność `data/processed/heldout_error_analysis.json` i `docs/model_evaluation_and_errors.md`,
+        - brak dostrajania do zbioru testowego (`retuned_on_test == False`),
+        - pełne zestawienie wyników modelu z baseline'ami (N=127, 2025-10-13 .. 2025-11-02),
+        - rozbicie błędów po horyzontach (H=1, 2, 3), regionach (30 powiatów) i klasach,
+        - jawną informację o nieskalibrowanym charakterze regresji/indeksu oraz ograniczeniach w UI.
+        """
+        import json
+
+        analysis_path = PROCESSED_DIR / "heldout_error_analysis.json"
+        doc_path = ROOT_DIR / "docs" / "model_evaluation_and_errors.md"
+        app_path = ROOT_DIR / "app.py"
+
+        self.assertTrue(analysis_path.exists(), "Brak heldout_error_analysis.json")
+        self.assertTrue(doc_path.exists(), "Brak docs/model_evaluation_and_errors.md")
+
+        data = json.loads(analysis_path.read_text(encoding="utf-8"))
+        scope = data["evaluation_scope"]
+        self.assertFalse(scope["retuned_on_test"])
+        self.assertEqual(scope["train_count"], 386)
+        self.assertEqual(scope["test_count"], 127)
+        self.assertEqual(scope["test_covered_counties"] + scope["test_uncovered_counties"], 30)
+
+        # Porównanie ogólne z baseline'em
+        ov_reg = data["overall_vs_baseline"]["regression"]
+        self.assertLess(ov_reg["rf_model"]["mae_pcs_per_h"], ov_reg["baseline_powiat_mean"]["mae_pcs_per_h"])
+
+        ov_cls = data["overall_vs_baseline"]["classification"]
+        self.assertGreater(ov_cls["rf_model"]["macro_f1"], ov_cls["baseline_powiat_majority"]["macro_f1"])
+
+        # Analiza po horyzontach H = 1, 2, 3
+        horizons = data["error_by_horizon"]
+        self.assertEqual([h["horizon_days"] for h in horizons], [1, 2, 3])
+        self.assertTrue(horizons[0]["beats_powiat_cls_baseline_f1"])
+        self.assertFalse(horizons[1]["beats_powiat_cls_baseline_f1"])
+
+        # Analiza po regionach (wszystkie 30 powiatów) i najgorsze błędy
+        self.assertEqual(len(data["error_by_region"]), 30)
+        self.assertEqual(len(data["worst_error_cases_top10"]), 10)
+
+        # Jawne zastrzeżenie o nieskalibrowanych prawdopodobieństwach
+        cal = data["calibration_and_uncertainty_notes"]
+        self.assertFalse(cal["raw_regression_is_calibrated_probability"])
+        self.assertFalse(cal["confidence_score_is_calibrated_probability"])
+
+        # Weryfikacja komunikatu uczciwości w aplikacji Streamlit
+        app_text = app_path.read_text(encoding="utf-8")
+        self.assertIn("skalibrowanego prawdopodobieństwa", app_text)
+        self.assertIn("N = 127", app_text)
 
 
 if __name__ == "__main__":

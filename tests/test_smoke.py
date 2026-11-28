@@ -1309,6 +1309,102 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         self.assertIn("skalibrowanego prawdopodobieństwa", app_text)
         self.assertIn("N = 127", app_text)
 
+    def test_area_ranking_in_radius_grz21(self) -> None:
+        """
+        Weryfikuje ranking obszarów w zadanym promieniu [GRZ-21]:
+        1. Lista uwzględnia promień, wynik i dostępność danych.
+        2. Obliczanie odległości jest poprawne geodezyjnie (Haversine w EPSG:4326).
+        3. Jawnie określono punkt odniesienia (centroid powiatu) i brak nawigacji drogowej.
+        4. Obszary bez pokrycia danych nigdy nie trafiają na szczyt rankingu.
+        """
+        from src.config import REFERENCE_CITIES
+        from src.data_loader import load_real_observations_bundle
+        from src.prediction_service import generate_predictions_for_date, load_precomputed_predictions_df
+        from src.ranking import DISTANCE_METHODOLOGY_NOTE, build_area_ranking
+
+        doc_path = ROOT_DIR / "docs" / "area_ranking.md"
+        self.assertTrue(doc_path.exists(), "Brak docs/area_ranking.md")
+
+        # Test na syntetycznych rekordach z brakami (sprawdzenie spychania braków na koniec)
+        synthetic_recs = [
+            {
+                "area_id": "0201",
+                "area_name": "powiat bolesławiecki",
+                "centroid_lat": 51.26,
+                "centroid_lon": 15.56,
+                "is_available": False,
+                "predicted_yield_pcs_per_h": None,
+            },
+            {
+                "area_id": "0264",
+                "area_name": "m. Wrocław",
+                "centroid_lat": 51.1079,
+                "centroid_lon": 17.0385,
+                "is_available": True,
+                "predicted_yield_pcs_per_h": 14.5,
+            },
+            {
+                "area_id": "0223",
+                "area_name": "powiat wrocławski",
+                "centroid_lat": 51.05,
+                "centroid_lon": 17.00,
+                "is_available": True,
+                "predicted_yield_pcs_per_h": 21.0,
+            },
+        ]
+        wroc_lat, wroc_lon = REFERENCE_CITIES["Wrocław (centrum regionu)"]
+        res_30 = build_area_ranking(
+            synthetic_recs,
+            radius_km=30.0,
+            origin_lat=wroc_lat,
+            origin_lon=wroc_lon,
+            origin_label="Wrocław",
+        )
+        self.assertFalse(res_30["is_road_navigation"])
+        self.assertIn("centroidu", DISTANCE_METHODOLOGY_NOTE)
+        self.assertIn("nie jest to nawigacja drogowa", DISTANCE_METHODOLOGY_NOTE)
+        # 0201 (~105 km od Wrocławia) odfiltrowany przy promieniu 30 km
+        self.assertEqual(res_30["total_in_radius"], 2)
+        # Najwyższy wynik na 1. miejscu
+        self.assertEqual(res_30["ranked_records"][0]["area_id"], "0223")
+        self.assertEqual(res_30["ranked_records"][0]["rank_position"], 1)
+
+        # Przy promieniu 150 km 0201 (brak danych) trafia na koniec, NIE na szczyt!
+        res_150 = build_area_ranking(
+            synthetic_recs,
+            radius_km=150.0,
+            origin_lat=wroc_lat,
+            origin_lon=wroc_lon,
+            origin_label="Wrocław",
+        )
+        self.assertEqual(res_150["total_in_radius"], 3)
+        self.assertEqual(res_150["ranked_records"][-1]["area_id"], "0201")
+        self.assertIsNone(res_150["ranked_records"][-1]["rank_position"])
+        self.assertEqual(res_150["ranked_records"][-1]["rank_label"], "—")
+
+        # Integracja na rzeczywistych danych z predykcji
+        bundle = load_real_observations_bundle()
+        precomputed_df = load_precomputed_predictions_df()
+        pred_res = generate_predictions_for_date(
+            target_date="2025-10-19",
+            horizon_days=1,
+            species_filter="all",
+            prediction_engine="ML_MODEL",
+            areas_by_id=bundle.areas_by_id,
+            precomputed_df=precomputed_df,
+        )
+        real_rank = build_area_ranking(
+            pred_res["records"],
+            radius_km=45.0,
+            origin_lat=wroc_lat,
+            origin_lon=wroc_lon,
+            origin_label="Wrocław",
+        )
+        self.assertGreater(real_rank["available_count"], 0)
+        self.assertTrue(all(r["distance_km"] <= 45.0 for r in real_rank["ranked_records"]))
+        app_text = (ROOT_DIR / "app.py").read_text(encoding="utf-8")
+        self.assertIn("build_area_ranking", app_text)
+
 
 if __name__ == "__main__":
     unittest.main()

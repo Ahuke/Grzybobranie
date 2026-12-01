@@ -1309,6 +1309,189 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         self.assertIn("skalibrowanego prawdopodobieństwa", app_text)
         self.assertIn("N = 127", app_text)
 
+    def test_result_and_data_quality_panel_grz18(self) -> None:
+        """
+        Weryfikuje panel informacji o wyniku i jakości danych [GRZ-18]:
+        1. Panel pokazuje datę prognozy, datę danych i znaczenie wyniku (oraz koloru na mapie).
+        2. Podano zakres treningu, pokrycie obszaru i ograniczenia dokładności lokalizacji.
+        3. Wartość szt./h jest opisana jako szacunek z raportów.
+        4. Brak danych (pogodowych 21d, taksacji BDL, raportów historycznych) i niewspierany gatunek
+           mają czytelne komunikaty.
+        5. Treść uwzględnia wynik GRZ-17, nie deklaruje lokalnej pewności statystycznej i nie obiecuje
+           gwarantowanych zbiorów.
+        """
+        import pandas as pd
+
+        from src.config import FORECAST_UI_SPECIES_OPTIONS, SUPPORTED_FORECAST_SPECIES
+        from src.geo_utils import explain_map_color_for_record
+        from src.prediction_service import (
+            build_area_result_and_quality_info,
+            generate_predictions_for_date,
+            load_heldout_error_analysis,
+            load_precomputed_predictions_df,
+        )
+
+        doc_path = ROOT_DIR / "docs" / "result_and_data_quality_panel.md"
+        self.assertTrue(doc_path.exists(), "Brak docs/result_and_data_quality_panel.md")
+
+        _, areas_by_id = load_areas_geojson(PROCESSED_DIR / "areas.geojson")
+        precomputed_df = load_precomputed_predictions_df(PROCESSED_DIR / "predictions.csv")
+        features_df = pd.read_parquet(PROCESSED_DIR / "features.parquet")
+        heldout = load_heldout_error_analysis()
+        self.assertIsNotNone(heldout)
+
+        # 1. Scenariusz standardowy: 2025-10-19, H=1, all, powiat bolesławiecki (0201)
+        pred_ok = generate_predictions_for_date(
+            target_date="2025-10-19",
+            horizon_days=1,
+            species_filter="all",
+            prediction_engine="ML_MODEL",
+            areas_by_id=areas_by_id,
+            precomputed_df=precomputed_df,
+        )
+        self.assertTrue(pred_ok["is_species_supported"])
+        self.assertIsNone(pred_ok["unsupported_species_message"])
+
+        info_0201 = build_area_result_and_quality_info(
+            area_id="0201",
+            pred_result=pred_ok,
+            features_df=features_df,
+            color_mode="yield_scale",
+            heldout_analysis=heldout,
+        )
+
+        # (a) Daty, kolor i znaczenie wyniku
+        sec1 = info_0201["dates_and_result_meaning"]
+        self.assertEqual(sec1["forecast_target_date"], "2025-10-19")
+        self.assertEqual(sec1["weather_data_cutoff_date"], "2025-10-18")
+        self.assertEqual(sec1["weather_window_7d_range"], "2025-10-12 .. 2025-10-18")
+        self.assertEqual(sec1["weather_window_21d_range"], "2025-09-28 .. 2025-10-18")
+        self.assertIn("BDL", sec1["forest_bdl_data_version"])
+        self.assertTrue(sec1["map_color_hex"].startswith("#"))
+        self.assertIn("szt./h", sec1["map_color_meaning"])
+        self.assertIn("szacunek z raportów", sec1["predicted_value_label"])
+
+        # (b) Wartość szt./h opisana jako szacunek z raportów
+        self.assertTrue(sec1["unit_is_estimate_from_reports"])
+        self.assertEqual(sec1["target_unit"], "szt./h")
+        self.assertIn("szacunkową", sec1["unit_explanation"].lower())
+        self.assertIn("grzyby.pl", sec1["unit_explanation"].lower())
+
+        # (c) Podgląd obszaru i cech pogodowych/siedliskowych
+        sec2 = info_0201["area_weather_and_habitat_preview"]
+        self.assertEqual(sec2["area_id"], "0201")
+        self.assertEqual(sec2["history_completeness"], "COMPLETE")
+        self.assertEqual(sec2["missing_weather_days_21d"], 0)
+        self.assertIsNotNone(sec2["precip_lag_7d_mm"])
+        self.assertIsNotNone(sec2["precip_lag_21d_mm"])
+        self.assertIsNotNone(sec2["forest_cover_pct"])
+        self.assertIsNotNone(sec2["pine_share_pct"])
+
+        # (d) Zakres treningu, pokrycie obszaru raportami i ograniczenia dokładności lokalizacji
+        sec3 = info_0201["training_scope_and_report_coverage"]
+        self.assertEqual(sec3["training_period"], "2025-09-01 .. 2025-10-12")
+        self.assertEqual(sec3["training_reports_count"], 386)
+        self.assertEqual(sec3["heldout_test_period"], "2025-10-13 .. 2025-11-02")
+        self.assertEqual(sec3["heldout_test_reports_count"], 127)
+        self.assertEqual(sec3["county_total_reports"], 101)
+        self.assertEqual(sec3["county_train_reports"], 85)
+        self.assertEqual(sec3["county_test_reports"], 16)
+        self.assertGreaterEqual(len(sec3["location_accuracy_limitations"]), 4)
+        self.assertTrue(
+            any("centroid" in lim.lower() or "powiat" in lim.lower() for lim in sec3["location_accuracy_limitations"])
+        )
+
+        # (e) Wynik GRZ-17, brak deklaracji lokalnej pewności statystycznej i brak gwarancji zbiorów
+        sec5 = info_0201["grz17_trust_and_no_local_certainty"]
+        self.assertFalse(sec5["local_statistical_certainty_declared"])
+        self.assertIn("NIE WYZNACZONO", sec5["local_statistical_certainty_status"])
+        self.assertIn("nie została wyznaczona", sec5["local_certainty_disclaimer"].lower())
+        self.assertIn("nie gwarantuje udanych zbiorów", sec5["no_guaranteed_harvest_disclaimer"].lower())
+        self.assertIn("20 szt./h", sec5["extreme_yield_underestimation_note"])
+        self.assertIn("N_test = 16", sec5["county_evaluation_message"])
+
+        # 2. Scenariusz z brakami danych BDL (0218 - powiat średzki) oraz 0 raportów historycznych (0217 - powiat strzeliński)
+        info_0218 = build_area_result_and_quality_info(
+            area_id="0218",
+            pred_result=pred_ok,
+            features_df=features_df,
+            color_mode="region_bdl",
+            heldout_analysis=heldout,
+        )
+        alerts_0218 = info_0218["missing_data_and_species_alerts"]
+        self.assertFalse(alerts_0218["has_bdl_stand_data"])
+        self.assertTrue(any("BDL" in m for m in alerts_0218["missing_data_messages"]))
+        self.assertIn("BDL", info_0218["dates_and_result_meaning"]["map_color_meaning"])
+
+        info_0217 = build_area_result_and_quality_info(
+            area_id="0217",
+            pred_result=pred_ok,
+            features_df=features_df,
+            color_mode="predictions",
+            heldout_analysis=heldout,
+        )
+        alerts_0217 = info_0217["missing_data_and_species_alerts"]
+        self.assertFalse(alerts_0217["has_historical_reports"])
+        self.assertFalse(alerts_0217["has_test_reports"])
+        self.assertTrue(any("BRAK HISTORYCZNYCH RAPORTÓW" in m for m in alerts_0217["missing_data_messages"]))
+
+        # 3. Scenariusz z niepełnym oknem pogodowym 21d (2025-08-11 -> NIEDOSTEPNY) i szarym kolorem mapy
+        pred_unavail = generate_predictions_for_date(
+            target_date="2025-08-11",
+            horizon_days=1,
+            species_filter="all",
+            prediction_engine="ML_MODEL",
+            areas_by_id=areas_by_id,
+            precomputed_df=precomputed_df,
+        )
+        info_unavail = build_area_result_and_quality_info(
+            area_id="0201",
+            pred_result=pred_unavail,
+            features_df=features_df,
+            color_mode="yield_scale",
+            heldout_analysis=heldout,
+        )
+        self.assertFalse(info_unavail["missing_data_and_species_alerts"]["is_weather_history_complete"])
+        self.assertEqual(info_unavail["dates_and_result_meaning"]["map_color_hex"], "#B4B4B0")
+        self.assertIn("NIEDOSTĘPNY", info_unavail["dates_and_result_meaning"]["map_color_meaning"])
+        self.assertTrue(
+            any("BRAK DANYCH POGODOWYCH" in m for m in info_unavail["missing_data_and_species_alerts"]["missing_data_messages"])
+        )
+
+        # 4. Scenariusz z niewspieranym gatunkiem i horyzontem H=2 (spadek jakości wg GRZ-17)
+        self.assertIn("unsupported_other", FORECAST_UI_SPECIES_OPTIONS)
+        self.assertNotIn("unsupported_other", SUPPORTED_FORECAST_SPECIES)
+        pred_unsupp = generate_predictions_for_date(
+            target_date="2025-10-19",
+            horizon_days=2,
+            species_filter="opienka_miodowa",
+            prediction_engine="ML_MODEL",
+            areas_by_id=areas_by_id,
+            precomputed_df=precomputed_df,
+        )
+        self.assertFalse(pred_unsupp["is_species_supported"])
+        self.assertIsNotNone(pred_unsupp["unsupported_species_message"])
+        self.assertIn("nie jest wspierany", pred_unsupp["unsupported_species_message"])
+
+        info_unsupp = build_area_result_and_quality_info(
+            area_id="0201",
+            pred_result=pred_unsupp,
+            features_df=features_df,
+            color_mode="yield_scale",
+            heldout_analysis=heldout,
+        )
+        self.assertFalse(info_unsupp["missing_data_and_species_alerts"]["is_species_supported"])
+        self.assertIn("nie jest wspierany", info_unsupp["missing_data_and_species_alerts"]["species_status_message"])
+        self.assertIn("SPADA PONIŻEJ", info_unsupp["grz17_trust_and_no_local_certainty"]["horizon_evaluation_message"])
+
+        # 5. Weryfikacja explain_map_color_for_record dla 3 trybów kolorowania
+        rec_sample = pred_ok["records"][0]
+        for mode in ("yield_scale", "predictions", "region_bdl"):
+            c_exp = explain_map_color_for_record(rec_sample, color_mode=mode)
+            self.assertTrue(c_exp["hex"].startswith("#"))
+            self.assertEqual(len(c_exp["rgba"]), 4)
+            self.assertTrue(len(c_exp["explanation"]) > 20)
+
 
 if __name__ == "__main__":
     unittest.main()

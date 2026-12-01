@@ -138,7 +138,9 @@ Aplikacja działa w oparciu o zatwierdzony po audycie kontrakt danych opisany w 
 │   ├── evaluation_protocol.md                # Dokumentacja podziału czasowego i modeli bazowych ([GRZ-13])
 │   ├── model_training.md                     # Dokumentacja potoku Random Forest, metadanych i predykcji ([GRZ-14])
 │   ├── prediction_input_contract.md          # Kontrakt wejścia do prognoz Point-in-Time ([GRZ-15])
-│   └── map_predictions_integration.md        # Dokumentacja połączenia modelu z mapą prognoz w Streamlit ([GRZ-16])
+│   ├── map_predictions_integration.md        # Dokumentacja połączenia modelu z mapą prognoz w Streamlit ([GRZ-16])
+│   ├── model_evaluation_and_errors.md        # Końcowa ocena modelu na teście i analiza błędów ([GRZ-17])
+│   └── result_and_data_quality_panel.md      # Dokumentacja panelu objaśnienia wyniku i jakości danych ([GRZ-18])
 └── data/                                     # Katalog danych
     ├── demo/                                 # Próbka demonstracyjna do budowy UI (is_demo = True, 30 powiatów)
     ├── sample/                               # Rzeczywiste próbki audytowe ze Sprintu 1 ([GRZ-03], [GRZ-04], [GRZ-05])
@@ -150,6 +152,8 @@ Aplikacja działa w oparciu o zatwierdzony po audycie kontrakt danych opisany w 
 
 ## 4. Dokumentacja projektu
 
+- [**Panel Informacji o Wyniku i Jakości Danych (`docs/result_and_data_quality_panel.md`)**](docs/result_and_data_quality_panel.md) *(`[GRZ-18]`)*
+- [**Końcowa Ocena Modelu na Odłożonym Teście i Analiza Błędów (`docs/model_evaluation_and_errors.md`)**](docs/model_evaluation_and_errors.md) *(`[GRZ-17]`)*
 - [**Integracja Modelu ML z Mapą Prognoz w Streamlit (`docs/map_predictions_integration.md`)**](docs/map_predictions_integration.md) *(`[GRZ-16]`)*
 - [**Kontrakt Wejścia do Prognoz Point-in-Time (`docs/prediction_input_contract.md`)**](docs/prediction_input_contract.md) *(`[GRZ-15]`)*
 - [**Pierwszy Model ML (Random Forest) i Kompletny Potok Predykcyjny (`docs/model_training.md`)**](docs/model_training.md) *(`[GRZ-14]`)*

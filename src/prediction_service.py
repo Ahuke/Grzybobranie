@@ -141,16 +141,29 @@ def load_cached_inference_reference(
     return load_inference_reference_data(processed_dir=p_dir)
 
 
+@lru_cache(maxsize=4)
+def _load_precomputed_predictions_cached(resolved_path_str: str) -> pd.DataFrame:
+    df = pd.read_csv(Path(resolved_path_str), dtype={"area_id": str})
+    df["area_id"] = df["area_id"].astype(str).str.strip().str.zfill(4)
+    return df
+
+
 def load_precomputed_predictions_df(
     predictions_csv_path: Path | None = None,
 ) -> pd.DataFrame | None:
-    """Wczytuje prekomputowaną tabelę `data/processed/predictions.csv` (jeśli istnieje)."""
+    """Wczytuje i cache'uje prekomputowaną tabelę `data/processed/predictions.csv` (jeśli istnieje)."""
     path = predictions_csv_path or (PROCESSED_DIR / "predictions.csv")
     if not path.exists():
         return None
-    df = pd.read_csv(path, dtype={"area_id": str})
-    df["area_id"] = df["area_id"].astype(str).str.strip().str.zfill(4)
-    return df
+    return _load_precomputed_predictions_cached(str(path.resolve())).copy(deep=False)
+
+
+def clear_all_runtime_caches() -> None:
+    """Czyści wszystkie pamięci podręczne modułu predykcyjnego (np. do testu zimnego restartu [GRZ-19])."""
+    load_saved_model_pipelines.cache_clear()
+    load_cached_inference_reference.cache_clear()
+    _load_precomputed_predictions_cached.cache_clear()
+    load_heldout_error_analysis.cache_clear()
 
 
 def compute_rule_based_suitability_yield(

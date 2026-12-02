@@ -42,6 +42,108 @@ def yield_pcs_per_h_to_rgba(yield_val: float | None) -> tuple[list[int], str]:
     return list(low_bin["rgba"]), str(low_bin["label"])  # type: ignore[arg-type]
 
 
+def explain_map_color_for_record(
+    rec: dict[str, Any] | None,
+    color_mode: str = "yield_scale",
+) -> dict[str, Any]:
+    """
+    Wyjaśnia znaczenie koloru wybranego powiatu na mapie w zależności od trybu kolorowania
+    (`yield_scale`, `predictions`, `region_bdl`) oraz dostępności danych ([GRZ-18] Warunek #1).
+    """
+    if not rec:
+        info = ABUNDANCE_CLASSES["BRAK_DANYCH"]
+        return {
+            "hex": str(info["hex"]),
+            "rgba": list(info["rgba"]),  # type: ignore[arg-type]
+            "scale_label": str(info["label"]),
+            "explanation": "Brak rekordu predykcji dla wybranego powiatu.",
+        }
+
+    if not bool(rec.get("in_radius", True)):
+        return {
+            "hex": "#A5A5A0",
+            "rgba": [165, 165, 160, 85],
+            "scale_label": "Poza aktywnym filtrem przestrzennym",
+            "explanation": (
+                f"Powiat znajduje się poza ustawionym filtrem promienia ({rec.get('distance_km', '—')} km) "
+                f"lub wybranym powiatem — poligon jest wyszarzony."
+            ),
+        }
+
+    if color_mode == "region_bdl":
+        fc = rec.get("forest_cover_pct")
+        has_bdl = bool(rec.get("has_bdl_stand_data", False))
+        rgba = _forest_cover_rgba(fc, has_bdl)
+        if fc is None:
+            hex_c, lbl = "#B2C6A5", "Brak danych lesistości (NULL)"
+        elif float(fc) >= 45.0:
+            hex_c, lbl = "#225C34", f"Wysoka lesistość ({float(fc):.1f}% ≥ 45%)"
+        elif float(fc) >= 30.0:
+            hex_c, lbl = "#448452", f"Umiarkowana lesistość ({float(fc):.1f}%, przedział 30–45%)"
+        elif float(fc) >= 18.0:
+            hex_c, lbl = "#7AA874", f"Średnia lesistość ({float(fc):.1f}%, przedział 18–30%)"
+        else:
+            hex_c, lbl = "#B2C6A5", f"Niska lesistość ({float(fc):.1f}% < 18%)"
+        return {
+            "hex": hex_c,
+            "rgba": rgba,
+            "scale_label": lbl,
+            "explanation": (
+                f"W trybie tła siedliskowego BDL kolor poligonu odzwierciedla udział lasów w powierzchni "
+                f"powiatu ({lbl})."
+            ),
+        }
+
+    is_avail = bool(rec.get("is_available", True)) and (rec.get("predicted_yield_pcs_per_h") is not None)
+    if not is_avail:
+        info = ABUNDANCE_CLASSES["NIEDOSTEPNY"]
+        reason = rec.get("unavailable_reason") or "brak pełnej 21-dniowej historii pogodowej ERA5-Land"
+        return {
+            "hex": str(info["hex"]),
+            "rgba": list(info["rgba"]),  # type: ignore[arg-type]
+            "scale_label": str(info["label"]),
+            "explanation": (
+                f"Neutralny szary kolor oznacza obszar NIEDOSTĘPNY ({reason}). "
+                f"Zgodnie z zasadą NULL != 0.0 brak wystarczających danych wejściowych nigdy nie jest "
+                f"prezentowany jako zerowy zbiór (0.0 szt./h)."
+            ),
+        }
+
+    y_val = float(rec["predicted_yield_pcs_per_h"])
+    ab_cls = str(rec.get("abundance_class") or "SREDNIO")
+
+    if color_mode == "predictions":
+        info = ABUNDANCE_CLASSES.get(ab_cls, ABUNDANCE_CLASSES["SREDNIO"])
+        return {
+            "hex": str(info["hex"]),
+            "rgba": list(info["rgba"]),  # type: ignore[arg-type]
+            "scale_label": str(info["label"]),
+            "explanation": (
+                f"Kolor odpowiada 3-klasowej kategorii obfitości `{ab_cls}` ({info['description']}) "
+                f"dla szacowanej z raportów wydajności {y_val:.2f} szt./h."
+            ),
+        }
+
+    # Domyślny tryb yield_scale (5-stopniowa skala szt./h)
+    rgba, bin_label = yield_pcs_per_h_to_rgba(y_val)
+    hex_code = "#8AB84E"
+    for b in YIELD_COLOR_SCALE_BINS:
+        if str(b["label"]) == bin_label:
+            hex_code = str(b["hex"])
+            break
+    return {
+        "hex": hex_code,
+        "rgba": rgba,
+        "scale_label": bin_label,
+        "explanation": (
+            f"Kolor poligonu na mapie wskazuje przedział `{bin_label}` na 5-stopniowej skali "
+            f"wydajności (szacunek modelu: {y_val:.2f} szt./h, klasa `{ab_cls}`). "
+            f"Wartość w szt./h jest szacunkiem wyuczonym na historycznych raportach grzybiarzy "
+            f"z portalu grzyby.pl, a nie gwarancją zbioru."
+        ),
+    }
+
+
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """
     Oblicza odległość geodezyjną (w linii prostej, w kilometrach) pomiędzy dwoma
@@ -456,8 +558,8 @@ def enrich_geojson_with_predictions(
         props["tooltip_sub"] = (
             f"Źródło: <b>[{source_badge}] {model_ver_str}</b> | Data docelowa: <b>{target_date_str}</b> (odcięcie: {generated_at_str})<br/>"
             f"Powierzchnia: {props['total_area_km2_label']} | Odległość: {props['distance_label']}<br/>"
-            f"Prognoza: <b>{props['predicted_yield_label']}</b> ({props['abundance_label']}) | "
-            f"Pewność: <b>{props['confidence_label']}</b>"
+            f"Prognoza (szacunek z raportów): <b>{props['predicted_yield_label']}</b> ({props['abundance_label']})<br/>"
+            f"Kompletność danych (heurystyka, brak pewności stat.): <b>{props['confidence_label']}</b>"
         )
         props["tooltip_bdl"] = (
             f"{weather_snippet}"

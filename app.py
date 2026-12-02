@@ -19,13 +19,17 @@ import streamlit as st
 from src.config import (
     ABUNDANCE_CLASSES,
     ACADEMIC_ATTRIBUTION,
+    FORECAST_UI_SPECIES_OPTIONS,
+    LOCAL_STATISTICAL_CERTAINTY_DISCLAIMER,
     MODELS_DIR,
+    NO_GUARANTEED_HARVEST_DISCLAIMER,
     OBSERVATION_SPECIES_FILTER_LABELS,
     PILOT_REGION,
     PREDICTION_SOURCE_METADATA,
     REFERENCE_CITIES,
     SPECIES_HABITAT_HINTS,
     SPECIES_LABELS,
+    UNIT_AS_REPORT_ESTIMATE_NOTE,
     YIELD_COLOR_SCALE_BINS,
 )
 from src.data_loader import (
@@ -50,6 +54,7 @@ from src.prediction_service import (
     APP_FORECAST_MIN_DATE,
     PRECOMPUTED_END_DATE,
     PRECOMPUTED_START_DATE,
+    build_area_result_and_quality_info,
     generate_predictions_for_date,
     load_precomputed_predictions_df,
     verify_map_predictions_against_direct_model,
@@ -1053,6 +1058,166 @@ def render_demo_predictions_view(
         st.dataframe(pd.DataFrame(in_radius_records), use_container_width=True, hide_index=True)
 
 
+def render_result_and_data_quality_panel(
+    pred_result: dict[str, Any],
+    real_bundle: RealObservationsBundle,
+    color_mode: str,
+    selected_county_filter: str,
+) -> None:
+    """
+    Renderuje **Panel informacji o wyniku i jakości danych (`[GRZ-18] #18`)**:
+    - wyjaśnia, co oznacza kolor poligonu na mapie, podaje datę prognozy, datę danych i opisuje
+      wartość `szt./h` jako szacunek wyuczony na raportach z `grzyby.pl` (`Warunek #1 i #3`),
+    - prezentuje podgląd wybranego powiatu, cech pogodowych (7/14/21d, gleba, przymrozki)
+      i siedliskowych BDL (`Zakres`),
+    - podaje zakres treningu (`Train N=386`), pokrycie obszaru raportami oraz ograniczenia
+      dokładności lokalizacji (`Warunek #2`),
+    - wyświetla czytelne komunikaty dla braku danych (pogoda 21d, BDL, brak raportów) oraz
+      dla niewspieranego gatunku (`Warunek #4`),
+    - uwzględnia wyniki `[GRZ-17]`, nie deklaruje lokalnej pewności statystycznej i nie
+      obiecuje gwarantowanych zbiorów (`Warunek #5 i Zakres`).
+    """
+    st.divider()
+    st.markdown(
+        "#### Panel informacji o wyniku, wybranym obszarze i jakości danych (`[GRZ-18]`)"
+    )
+    st.caption(
+        "Wybierz powiat poniżej, aby sprawdzić dokładne znaczenie jego koloru na mapie, daty danych wejściowych, "
+        "cechy pogodowo-leśne, pokrycie historycznymi raportami oraz ograniczenia modelu i dokładności lokalizacji."
+    )
+
+    records = pred_result["records"]
+    records_by_area = pred_result["records_by_area"]
+    all_area_options: dict[str, str] = {}
+    for r in records:
+        aid = r["area_id"]
+        y_txt = (
+            f"{float(r['predicted_yield_pcs_per_h']):.2f} szt./h ({r['abundance_class']})"
+            if r["predicted_yield_pcs_per_h"] is not None
+            else "NIEDOSTĘPNY (NULL)"
+        )
+        bdl_tag = "pełny BDL" if r["has_bdl_stand_data"] else "brak taksacji BDL (NULL)"
+        all_area_options[aid] = f"{r['area_name']} (TERYT {aid}) — {y_txt} | {bdl_tag}"
+
+    area_keys = list(all_area_options.keys())
+    if selected_county_filter != "ALL" and selected_county_filter in area_keys:
+        default_inspect_idx = area_keys.index(selected_county_filter)
+    else:
+        default_inspect_idx = 0
+
+    inspected_area_id = st.selectbox(
+        "Wybierz powiat do szczegółowego objaśnienia wyniku i jakości danych",
+        options=area_keys,
+        index=default_inspect_idx,
+        format_func=lambda k: all_area_options[k],
+    )
+
+    info = build_area_result_and_quality_info(
+        area_id=inspected_area_id,
+        pred_result=pred_result,
+        features_df=real_bundle.features_df,
+        color_mode=color_mode,
+    )
+
+    dm = info["dates_and_result_meaning"]
+    preview = info["area_weather_and_habitat_preview"]
+    cov = info["training_scope_and_report_coverage"]
+    alerts = info["missing_data_and_species_alerts"]
+    trust = info["grz17_trust_and_no_local_certainty"]
+
+    # 1. Alerty o brakach danych i niewspieranym gatunku (Warunek #4)
+    if not alerts["is_species_supported"]:
+        st.error(f"**Komunikat o niewspieranym gatunku:** {alerts['species_status_message']}")
+    else:
+        st.info(f"**Status wybranego gatunku:** {alerts['species_status_message']}")
+
+    for msg in alerts["missing_data_messages"]:
+        st.warning(msg)
+
+    # 2. Dwie kolumny główne: (A) Znaczenie koloru, wyniku i daty + (B) Podgląd cech pogodowych i siedliska BDL
+    col_left, col_right = st.columns(2)
+
+    with col_left:
+        st.markdown("##### 1. Znaczenie koloru na mapie, daty i definicja wyniku (`szt./h`)")
+        st.markdown(
+            f"<div style='padding:10px 14px;border:1px solid #DCD9D0;border-radius:4px;background:#FFFFFF;margin-bottom:8px;'>"
+            f"<span style='display:inline-block;width:16px;height:16px;background:{dm['map_color_hex']};"
+            f"border-radius:3px;vertical-align:middle;margin-right:8px;border:1px solid #333;'></span>"
+            f"<b>Kolor na mapie ({dm['map_color_hex']}):</b> <code>{dm['map_color_scale_label']}</code><br/>"
+            f"<span style='font-size:0.88rem;color:#2E3532;'>{dm['map_color_meaning']}</span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            f"- **Szacowany wynik dla powiatu `{info['area_name']} ({info['area_id']})`:** **`{dm['predicted_value_label']}`**\n"
+            f"- **Data docelowa prognozy (`target_date`):** `{dm['forecast_target_date']}` (horyzont: `+{dm['horizon_days']} dni`)\n"
+            f"- **Data odcięcia danych pogodowych (`issued_at`):** `{dm['weather_data_cutoff_date']}` "
+            f"(okno 7d: `{dm['weather_window_7d_range']}`, okno 21d: `{dm['weather_window_21d_range']}`)\n"
+            f"- **Data i wersja danych leśnych / granic:** `{dm['forest_bdl_data_version']}`\n"
+            f"- **Okres źródłowych raportów o zbiorach:** `{dm['reports_dataset_period']}`\n"
+            f"- **Co oznacza jednostka `{dm['target_unit']}` (szacunek z raportów):** {dm['unit_explanation']}"
+        )
+
+    with col_right:
+        st.markdown(
+            f"##### 2. Podgląd obszaru `{info['area_name']}` — cechy pogodowe (`{dm['weather_data_cutoff_date']}`) i BDL"
+        )
+
+        def _fmt(v: Any, unit: str = "", digits: int = 1, null_txt: str = "NULL (brak danych)") -> str:
+            if v is None or pd.isna(v):
+                return null_txt
+            return f"{float(v):.{digits}f}{(' ' + unit) if unit else ''}"
+
+        preview_rows = [
+            {"Cecha / Atrybut": "Jednostka przestrzenna i powierzchnia", "Wartość w powiecie": f"powiat TERYT {preview['area_id']} ({_fmt(preview['total_area_km2'], 'km²')}, odl. {_fmt(preview['distance_km'], 'km')})"},
+            {"Cecha / Atrybut": "Status historii pogodowej [GRZ-15]", "Wartość w powiecie": f"{preview['history_completeness']} (brakujące dni z 21d: {preview['missing_weather_days_21d']})"},
+            {"Cecha / Atrybut": "Skumulowany opad 7d / 14d / 21d (ERA5-Land)", "Wartość w powiecie": f"{_fmt(preview['precip_lag_7d_mm'], 'mm')} / {_fmt(preview['precip_lag_14d_mm'], 'mm')} / {_fmt(preview['precip_lag_21d_mm'], 'mm')}"},
+            {"Cecha / Atrybut": "Temperatura min. nocna (doba odcięcia)", "Wartość w powiecie": _fmt(preview["temp_min_night_c"], "°C")},
+            {"Cecha / Atrybut": "Modelowana wilgotność i temp. gleby 0–7 cm", "Wartość w powiecie": f"{_fmt(preview['soil_moisture_0_7cm_m3m3'], 'm³/m³', digits=3)} | {_fmt(preview['soil_temperature_0_7cm_c'], '°C')}"},
+            {"Cecha / Atrybut": "Lesistość powiatu ogółem (BDL / GUS)", "Wartość w powiecie": _fmt(preview["forest_cover_pct"], "%")},
+            {"Cecha / Atrybut": "Udział sosny / dębu i buka / świerka (BDL D-STAN)", "Wartość w powiecie": f"Sosna: {_fmt(preview['pine_share_pct'], '%', null_txt='NULL (brak BDL)')} | Dąb/Buk: {_fmt(preview['oak_beech_share_pct'], '%', null_txt='NULL (brak BDL)')} | Świerk: {_fmt(preview['spruce_share_pct'], '%', null_txt='NULL (brak BDL)')}"},
+            {"Cecha / Atrybut": "Średni wiek drzewostanu i uwilgotnienie BDL", "Wartość w powiecie": f"{_fmt(preview['mean_stand_age_years'], 'lat', null_txt='NULL (brak BDL)')} | {preview['dominant_moisture_type'] or 'NULL (brak BDL)'}"},
+            {"Cecha / Atrybut": "Lokalna pewność statystyczna", "Wartość w powiecie": "NIE WYZNACZONO (brak lokalnego przedziału ufności)"},
+        ]
+        st.dataframe(pd.DataFrame(preview_rows), use_container_width=True, hide_index=True)
+
+    # 3. Zakres treningu, pokrycie raportami, ograniczenia lokalizacji oraz wyniki [GRZ-17] (Warunek #2 i #5)
+    col_cov, col_lim = st.columns(2)
+
+    with col_cov:
+        st.markdown("##### 3. Zakres treningu i pokrycie wybranego powiatu raportami (`grzyby.pl`)")
+        hist_mean_str = (
+            f"{cov['county_historical_mean_yield_pcs_per_h']:.2f} szt./h"
+            if cov["county_historical_mean_yield_pcs_per_h"] is not None
+            else "NULL (0 raportów w historii)"
+        )
+        st.markdown(
+            f"- **Zakres zbioru treningowego modelu (`Train`):** `{cov['training_period']}` "
+            f"(**`N = {cov['training_reports_count']}`** raportów ogółem, pokrycie: `{cov['training_covered_counties']}`)\n"
+            f"- **Zakres odłożonego zbioru testowego (`Test Out-of-Time`, `[GRZ-17]`):** `{cov['heldout_test_period']}` "
+            f"(**`N = {cov['heldout_test_reports_count']}`** raportów, pokrycie: `{cov['heldout_test_covered_counties']}`)\n"
+            f"- **Pokrycie wybranego powiatu (`{info['area_name']}`, TERYT `{info['area_id']}`):**\n"
+            f"  - Raporty ogółem w sezonie: **`{cov['county_total_reports']}`** "
+            f"(w `Train`: **`{cov['county_train_reports']}`**, w `Test`: **`{cov['county_test_reports']}`**)\n"
+            f"  - Dokładność lokalizacji raportów w powiecie: **`{cov['county_point_precise_reports']}`** z miejscowością (`point_precise`) "
+            f"oraz **`{cov['county_aggregate_reports']}`** ogólnopowiatowych (`county_aggregate`)\n"
+            f"  - Historyczna średnia z raportów w powiecie: **`{hist_mean_str}`** "
+            f"(puste koszyki `0/h`: `{cov['county_zero_harvest_reports']}`, ostatni raport: `{cov['county_last_report_date'] or 'brak'}`)\n"
+            f"- **Wynik testowy `[GRZ-17]` w tym powiecie:** {trust['county_evaluation_message']}"
+        )
+
+    with col_lim:
+        st.markdown("##### 4. Ograniczenia dokładności lokalizacji, wnioski `[GRZ-17]` i brak gwarancji zbiorów")
+        lim_bullets = "\n".join(f"- {item}" for item in cov["location_accuracy_limitations"])
+        st.markdown(
+            f"{lim_bullets}\n"
+            f"- **Ocena horyzontowa (`[GRZ-17]`):** {trust['horizon_evaluation_message']}\n"
+            f"- **Zaniżanie skrajnych wysypów (`[GRZ-17]`):** {trust['extreme_yield_underestimation_note']}\n"
+            f"- **Zakaz deklarowania lokalnej pewności statystycznej:** {trust['local_certainty_disclaimer']}\n"
+            f"- **Brak gwarancji zbiorów:** **{trust['no_guaranteed_harvest_disclaimer']}**"
+        )
+
+
 def render_forecast_map_view(
     real_bundle: RealObservationsBundle,
     audit_samples: dict[str, Any],
@@ -1130,15 +1295,19 @@ def render_forecast_map_view(
         st.subheader("2. Filtr gatunku (mnożnik siedliskowy BDL)")
         selected_species = st.selectbox(
             "Gatunek grzyba (`species_filter`)",
-            options=list(SPECIES_LABELS.keys()),
-            format_func=lambda k: SPECIES_LABELS.get(k, k),
+            options=list(FORECAST_UI_SPECIES_OPTIONS.keys()),
+            format_func=lambda k: FORECAST_UI_SPECIES_OPTIONS.get(k, k),
             index=0,
             help=(
-                "Główny model przewiduje ogólną wydajność zbioru (`all`, szt./h), a dla konkretnego gatunku "
-                "stosowany jest jawny mnożnik siedliskowy BDL (zob. docs/data_audit.md)."
+                "Główny model przewiduje ogólną wydajność zbioru (`all`, szt./h), a dla 5 wspieranych grup "
+                "stosowany jest jawny mnożnik siedliskowy BDL. Wybór 'Inny / niewspierany gatunek' demonstruje "
+                "obsługę niewspieranego gatunku ([GRZ-18] Warunek #4)."
             ),
         )
-        st.caption(f"Preferowane siedlisko BDL: {SPECIES_HABITAT_HINTS.get(selected_species, '—')}")
+        st.caption(
+            f"Preferowane siedlisko BDL: "
+            f"{SPECIES_HABITAT_HINTS.get(selected_species, 'Gatunek spoza słownika wspieranych grup siedliskowych BDL (brak dedykowanego mnożnika).')}"
+        )
 
         st.divider()
         st.subheader("3. Obszar i promień odległości")
@@ -1220,12 +1389,25 @@ def render_forecast_map_view(
         f"<div class='context-strip'>"
         f"<b>Data docelowa prognozy (<code>target_date</code>):</b> <code>{pred_result['target_date']}</code> "
         f"&nbsp;|&nbsp; <b>Odcięcie pogody (<code>issued_at = t - {pred_result['horizon_days']}d</code>):</b> <code>{pred_result['issued_at']}</code> "
-        f"&nbsp;|&nbsp; <b>Jednostka wyniku:</b> <code>{pred_result['target_unit']}</code> "
+        f"&nbsp;|&nbsp; <b>Jednostka wyniku:</b> <code>{pred_result['target_unit']} (szacunek z raportów grzyby.pl)</code> "
         f"&nbsp;|&nbsp; <b>Jednostka przestrzenna:</b> <code>powiat (TERYT 0201–0265)</code> "
-        f"&nbsp;|&nbsp; <b>Gatunek:</b> <code>{SPECIES_LABELS.get(selected_species, selected_species)}</code>"
+        f"&nbsp;|&nbsp; <b>Gatunek:</b> <code>{FORECAST_UI_SPECIES_OPTIONS.get(selected_species, selected_species)}</code>"
         f"</div>",
         unsafe_allow_html=True,
     )
+
+    if not pred_result.get("is_species_supported", True):
+        st.warning(
+            f"**Niewspierany gatunek (`[GRZ-18]`):** {pred_result['unsupported_species_message']}"
+        )
+
+    if int(pred_result["horizon_days"]) >= 2:
+        st.info(
+            f"**Ograniczenie dla horyzontu H = {pred_result['horizon_days']} dni (`[GRZ-17]`):** "
+            f"Zgodnie z oceną na odłożonym zbiorze testowym (`N = 127`) klasyfikator obfitości poprawia baseline powiatowy "
+            f"(`0.3918`) wyłącznie dla **H = 1 dzień** (`0.4518`), natomiast dla **H = 2–3 dni** jego skuteczność spada poniżej "
+            f"prostej dominanty powiatowej (`0.369–0.381`). Wynik traktuj wyłącznie poglądowo."
+        )
 
     if unavailable_records:
         st.warning(
@@ -1410,10 +1592,19 @@ def render_forecast_map_view(
         st.caption(
             f"Źródło prognozy: {source_meta['badge']} ({pred_result['model_version']}) | "
             f"Data docelowa: {pred_result['target_date']} | Odcięcie cech pogodowych: {pred_result['issued_at']} | "
-            f"Jednostka wyniku: {pred_result['target_unit']} | "
+            f"Jednostka wyniku: {pred_result['target_unit']} (szacunek z raportów) | "
             f"Jednostka przestrzenna: powiat (GUGiK PRG, 30 powiatów woj. dolnośląskiego, EPSG:4326)."
         )
 
+        # --- PANEL INFORMACJI O WYNIKU I JAKOŚCI DANYCH ([GRZ-18] #18) ---
+        render_result_and_data_quality_panel(
+            pred_result=pred_result,
+            real_bundle=real_bundle,
+            color_mode=color_mode,
+            selected_county_filter=selected_county,
+        )
+
+        st.divider()
         st.markdown(
             f"#### Ranking powiatów na dzień `{pred_result['target_date']}` "
             f"({len(available_records)} dostępnych, {len(unavailable_records)} niedostępnych)"
@@ -1434,7 +1625,7 @@ def render_forecast_map_view(
                         "Wskaźnik regułowy [szt./h]": r["rule_based_yield_pcs_per_h"],
                         "Klasa (aktywne źródło)": r["abundance_class"],
                         "Klasyfikator ML": r["abundance_class_classifier"],
-                        "Pewność": r["confidence_score"],
+                        "Kompletność danych (heurystyka)": r["confidence_score"],
                         "Status historii [GRZ-15]": r["history_completeness"],
                         "Opad 21d [mm]": r["precip_lag_21d_mm"],
                         "Temp. min [°C]": r["temp_min_night_c"],

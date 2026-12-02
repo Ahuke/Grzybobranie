@@ -31,6 +31,7 @@ from src.config import (
     SPECIES_LABELS,
     UNIT_AS_REPORT_ESTIMATE_NOTE,
     YIELD_COLOR_SCALE_BINS,
+    get_app_setting,
 )
 from src.data_loader import (
     DatasetBundle,
@@ -1229,7 +1230,7 @@ def render_forecast_map_view(
     (`RULE_SUITABILITY_INDEX_v1.0`), z wyraźnym rozróżnieniem źródeł i obsługą obszarów niedostępnych.
     """
     source_meta = PREDICTION_SOURCE_METADATA[prediction_engine]
-    precomputed_df = load_precomputed_predictions_df()
+    precomputed_df = get_cached_precomputed_predictions()
 
     min_d = datetime.date.fromisoformat(APP_FORECAST_MIN_DATE)
     max_d = datetime.date.fromisoformat(APP_FORECAST_MAX_DATE)
@@ -1755,6 +1756,30 @@ def render_forecast_map_view(
             )
 
 
+@st.cache_resource(show_spinner=False)
+def get_cached_real_observations_bundle() -> RealObservationsBundle:
+    """Cache'uje pakiet danych obserwacyjnych i cech w pamięci procesu Streamlit ([GRZ-19])."""
+    return load_real_observations_bundle()
+
+
+@st.cache_resource(show_spinner=False)
+def get_cached_audit_samples() -> dict[str, Any]:
+    """Cache'uje próbki wektorowe BDL i audytowe w pamięci procesu Streamlit ([GRZ-19])."""
+    return load_sprint1_audit_samples()
+
+
+@st.cache_resource(show_spinner=False)
+def get_cached_demo_bundle() -> DatasetBundle:
+    """Cache'uje pakiet danych demonstracyjnych w pamięci procesu Streamlit ([GRZ-19])."""
+    return load_dataset_bundle("demo")
+
+
+@st.cache_resource(show_spinner=False)
+def get_cached_precomputed_predictions() -> pd.DataFrame | None:
+    """Cache'uje prekomputowaną tabelę predictions.csv w pamięci procesu Streamlit ([GRZ-19])."""
+    return load_precomputed_predictions_df()
+
+
 def main() -> None:
     st.set_page_config(
         page_title="Gdzie na grzyby — Dolny Śląsk",
@@ -1775,7 +1800,7 @@ def main() -> None:
 
     with st.sidebar:
         st.subheader("Tryb i źródło danych aplikacji")
-        default_mode = os.getenv("GRZYBY_DATA_ENV", "ml_forecast").lower()
+        default_mode = get_app_setting("GRZYBY_DATA_ENV", "ml_forecast").lower()
         mode_options = {
             "ml_forecast": "[ML] Mapa prognoz modelu Random Forest ([GRZ-16])",
             "rule_forecast": "[REGUŁA] Jawny Wskaźnik Warunków (model regułowy)",
@@ -1796,28 +1821,40 @@ def main() -> None:
             ),
         )
 
-    audit_samples = load_sprint1_audit_samples()
+    audit_samples = get_cached_audit_samples()
 
     if selected_mode == "ml_forecast":
-        real_bundle = load_real_observations_bundle()
+        real_bundle = get_cached_real_observations_bundle()
         render_forecast_map_view(
             real_bundle=real_bundle,
             audit_samples=audit_samples,
             prediction_engine="ML_MODEL",
         )
     elif selected_mode == "rule_forecast":
-        real_bundle = load_real_observations_bundle()
+        real_bundle = get_cached_real_observations_bundle()
         render_forecast_map_view(
             real_bundle=real_bundle,
             audit_samples=audit_samples,
             prediction_engine="RULE_BASED_INDEX",
         )
     elif selected_mode == "real":
-        real_bundle = load_real_observations_bundle()
+        real_bundle = get_cached_real_observations_bundle()
         render_real_observations_view(real_bundle=real_bundle, audit_samples=audit_samples)
     else:
-        demo_bundle = load_dataset_bundle("demo")
+        demo_bundle = get_cached_demo_bundle()
         render_demo_predictions_view(bundle=demo_bundle, audit_samples=audit_samples)
+
+    with st.sidebar:
+        st.divider()
+        with st.expander("Status wdrożenia i środowiska ([GRZ-19])", expanded=False):
+            public_url = get_app_setting("APP_PUBLIC_URL", "")
+            url_txt = f"[{public_url}]({public_url})" if public_url else "Lokalna instancja / wpisz `APP_PUBLIC_URL` w `st.secrets`"
+            st.caption(
+                f"- **Plik wejściowy:** `app.py`\n"
+                f"- **Adres wdrożenia:** {url_txt}\n"
+                f"- **Cache zasobów (`@st.cache_resource`):** aktywny (brak scrapingu i treningu przy odświeżeniu)\n"
+                f"- **Sekrety:** poza publicznym kodem (`st.secrets` / `.env`)"
+            )
 
     st.markdown(
         f"<div class='footer-note'>{ACADEMIC_ATTRIBUTION}</div>",

@@ -205,6 +205,44 @@ PREDICTION_SOURCE_METADATA: dict[str, dict[str, str]] = {
     },
 }
 
+# Wspierane gatunki prognozy oraz lista opcji UI z jawnym przypadkiem niewspieranego gatunku ([GRZ-18] Warunek #4)
+SUPPORTED_FORECAST_SPECIES: set[str] = set(SPECIES_LABELS.keys())
+
+FORECAST_UI_SPECIES_OPTIONS: dict[str, str] = {
+    **SPECIES_LABELS,
+    "unsupported_other": "Inny / niewspierany gatunek (np. opieńka, rydz, gołąbek)",
+}
+
+# Stałe objaśniające znaczenie wyniku, ograniczenia lokalizacji i brak lokalnej pewności statystycznej ([GRZ-18])
+UNIT_AS_REPORT_ESTIMATE_NOTE: str = (
+    "Wartość w jednostce szt./h oznacza szacunkową średnią wydajność zbioru (liczbę owocników "
+    "na 1 osobę w ciągu 1 godziny) wyznaczoną na podstawie historycznych, dobrowolnych i często "
+    "zaokrąglanych raportów użytkowników portalu grzyby.pl. Nie jest to bezpośredni pomiar gęstości "
+    "grzybów w lesie ani gwarantowana liczba sztuk w koszyku."
+)
+
+LOCAL_STATISTICAL_CERTAINTY_DISCLAIMER: str = (
+    "Lokalna pewność statystyczna (przedział ufności ani skalibrowane prawdopodobieństwo dla "
+    "pojedynczego powiatu) NIE została wyznaczona. Pomocniczy wskaźnik kompletności (0.0–1.0) "
+    "opisuje wyłącznie kompletność danych wejściowych (okno pogodowe 21d i profil BDL) "
+    "i nie może być interpretowany jako prawdopodobieństwo sukcesu."
+)
+
+NO_GUARANTEED_HARVEST_DISCLAIMER: str = (
+    "Prognoza ma charakter wyłącznie orientacyjny i dydaktyczny — NIE obiecuje ani nie gwarantuje "
+    "udanych zbiorów. Zgodnie z wynikami ewaluacji [GRZ-17] (MAE = 14.67 szt./h na próbie testowej "
+    "N = 127 z 21/30 powiatów) model pomaga uszeregować powiaty na kolejny dzień (H = 1, Spearman = +0.3662), "
+    "ale zaniża skrajne wysypy (> 40 szt./h), a dla horyzontów H = 2–3 dni skuteczność klasyfikatora "
+    "spada poniżej prostego baseline'u powiatowego."
+)
+
+LOCATION_ACCURACY_LIMITATIONS_LIST: list[str] = [
+    "Skala całego powiatu: podstawową jednostką predykcji i wizualizacji na mapie jest cały powiat (kod TERYT 4-znaki, śr. powierzchnia ~665 km²), a nie pojedynczy las czy wydzielenie leśne.",
+    "Przybliżone współrzędne raportów: lokalizacje ze zgłoszeń na grzyby.pl wskazują środek najbliższej miejscowości (point_precise, 479/513 raportów) lub geometryczny środek powiatu (county_aggregate, 34/513 raportów), a nie punkt GPS w lesie.",
+    "Siatka meteorologiczna ~9 × 9 km: opady, temperatura i wilgotność gleby (0–7 cm) pochodzą z numerycznej reanalizy ECMWF ERA5-Land dla oczka siatki reprezentującego środek ciężkości powiatu, a nie z czujników terenowych pod okapem drzewostanu.",
+    "Agregacja i luki w danych leśnych BDL: udział gatunków drzew (sosna, dąb/buk, świerk) jest zagregowany do poziomu powiatu, a dla 12 z 30 powiatów brak szczegółowej taksacji gatunkowej BDL (NULL != 0.0; model korzysta wtedy wyłącznie z ogólnej lesistości GUS i flagi braku BDL).",
+]
+
 # Wymagana klauzula atrybucji i charakteru akademickiego ([GRZ-03] / zgoda autora grzyby.pl)
 ACADEMIC_ATTRIBUTION: str = (
     "Dane o zbiorach pochodzą z portalu grzyby.pl – © Marek Snowarski, "

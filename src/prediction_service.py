@@ -29,9 +29,18 @@ import joblib
 import numpy as np
 import pandas as pd
 
-from src.config import MODELS_DIR, PROCESSED_DIR, SPECIES_LABELS
+from src.config import (
+    LOCAL_STATISTICAL_CERTAINTY_DISCLAIMER,
+    LOCATION_ACCURACY_LIMITATIONS_LIST,
+    MODELS_DIR,
+    NO_GUARANTEED_HARVEST_DISCLAIMER,
+    PROCESSED_DIR,
+    SPECIES_LABELS,
+    SUPPORTED_FORECAST_SPECIES,
+    UNIT_AS_REPORT_ESTIMATE_NOTE,
+)
 from src.evaluation import classify_abundance
-from src.geo_utils import haversine_km
+from src.geo_utils import explain_map_color_for_record, haversine_km
 from src.inference_features import (
     build_prediction_input_row,
     build_prediction_inputs_batch,
@@ -57,12 +66,55 @@ APP_FORECAST_MAX_DATE: str = "2025-11-08"
 APP_FORECAST_DEFAULT_DATE: str = "2025-10-19"
 
 
+def _fit_pipelines_in_memory_fallback() -> tuple[Any, Any]:
+    """
+    Awaryjne dotrenowanie identycznych potoków w pamięci na zbiorze treningowym [GRZ-13]/[GRZ-14],
+    używane wyłącznie wtedy, gdy `joblib.load()` zgłosi niezgodność binarną wersji `scikit-learn`
+    (np. po wdrożeniu na Linuksie w Streamlit Community Cloud).
+    """
+    from src.evaluation import DEFAULT_SPLIT_DATE_TRAIN_TEST, split_dataset_temporally
+    from src.model_pipeline import (
+        RAW_INPUT_FEATURES,
+        TARGET_CLASSIFICATION_COL,
+        TARGET_REGRESSION_COL,
+        build_random_forest_classification_pipeline,
+        build_random_forest_regression_pipeline,
+    )
+
+    feat_path = PROCESSED_DIR / "features.parquet"
+    df = pd.read_parquet(feat_path)
+    if "is_valid_for_training" in df.columns:
+        df = df[df["is_valid_for_training"]].copy()
+
+    split_2 = split_dataset_temporally(
+        df,
+        date_column="harvest_date",
+        mode="train_test",
+        split_date_test=DEFAULT_SPLIT_DATE_TRAIN_TEST,
+    )
+    train_df = split_2["train"].copy()
+    X_train = train_df[RAW_INPUT_FEATURES].copy()
+    y_train_reg = train_df[TARGET_REGRESSION_COL].to_numpy(dtype=float)
+    y_train_cls = train_df[TARGET_CLASSIFICATION_COL].to_numpy(dtype=object)
+
+    reg_pipe = build_random_forest_regression_pipeline()
+    reg_pipe.fit(X_train, y_train_reg)
+
+    clf_pipe = build_random_forest_classification_pipeline()
+    clf_pipe.fit(X_train, y_train_cls)
+    return reg_pipe, clf_pipe
+
+
 @lru_cache(maxsize=2)
 def load_saved_model_pipelines(
     reg_path_str: str | None = None,
     clf_path_str: str | None = None,
 ) -> tuple[Any, Any]:
-    """Wczytuje i cache'uje zapisane potoki scikit-learn (.joblib) z [GRZ-14]."""
+    """
+    Wczytuje i cache'uje zapisane potoki scikit-learn (.joblib) z [GRZ-14].
+    W razie niezgodności binarnej wersji `scikit-learn` pomiędzy środowiskami (np. Streamlit Cloud)
+    bezpiecznie odtwarza identyczne potoki w pamięci z `data/processed/features.parquet`.
+    """
     reg_path = Path(reg_path_str) if reg_path_str else (MODELS_DIR / "rf_yield_pipeline.joblib")
     clf_path = Path(clf_path_str) if clf_path_str else (MODELS_DIR / "rf_abundance_pipeline.joblib")
 
@@ -74,7 +126,10 @@ def load_saved_model_pipelines(
         raise FileNotFoundError(
             f"Brak potoku klasyfikacyjnego ML: {clf_path}. Uruchom: python scripts/train_model.py"
         )
-    return joblib.load(reg_path), joblib.load(clf_path)
+    try:
+        return joblib.load(reg_path), joblib.load(clf_path)
+    except (ValueError, KeyError, AttributeError, ModuleNotFoundError, TypeError):
+        return _fit_pipelines_in_memory_fallback()
 
 
 @lru_cache(maxsize=2)
@@ -504,12 +559,28 @@ def generate_predictions_for_date(
         )
     )
 
+    sp_clean = str(species_filter or "all").strip().lower()
+    is_sp_supported = sp_clean in SUPPORTED_FORECAST_SPECIES
+    unsupported_sp_msg = (
+        None
+        if is_sp_supported
+        else (
+            f"Gatunek `{species_filter}` nie jest wspierany przez model ani słownik siedliskowy BDL. "
+            f"System obsługuje wyłącznie prognozę ogólną (`all`) oraz 5 grup siedliskowych: "
+            f"borowik szlachetny, podgrzybek brunatny, pieprznik jadalny (kurka), maślak zwyczajny "
+            f"i czubajka kania. Dla niewspieranego gatunku nie stosujemy mnożnika gatunkowego — "
+            f"pokazano wyłącznie ogólny szacunek tła powiatowego (mnożnik neutralny 1.00x)."
+        )
+    )
+
     return {
         "target_date": target_iso,
         "issued_at": issued_iso,
         "feature_cutoff_date": issued_iso,
         "horizon_days": int(horizon_days),
         "species_filter": species_filter,
+        "is_species_supported": is_sp_supported,
+        "unsupported_species_message": unsupported_sp_msg,
         "prediction_engine": prediction_engine,
         "model_version": MODEL_VERSION if prediction_engine == "ML_MODEL" else RULE_INDEX_VERSION,
         "target_unit": TARGET_UNIT,
@@ -546,8 +617,7 @@ def verify_map_predictions_against_direct_model(
     issued_iso = (t_target - timedelta(days=int(horizon_days))).isoformat()
 
     forest_lookup, weather_lookup = load_cached_inference_reference()
-    reg_pipe = joblib.load(MODELS_DIR / "rf_yield_pipeline.joblib")
-    clf_pipe = joblib.load(MODELS_DIR / "rf_abundance_pipeline.joblib")
+    reg_pipe, clf_pipe = load_saved_model_pipelines()
 
     props_by_area = {
         str(feat["properties"]["area_id"]).zfill(4): feat["properties"]
@@ -715,3 +785,296 @@ def generate_precomputed_predictions_csv(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     df_out.to_csv(out_path, index=False, encoding="utf-8")
     return df_out
+
+
+@lru_cache(maxsize=2)
+def load_heldout_error_analysis(
+    analysis_path_str: str | None = None,
+) -> dict[str, Any]:
+    """Wczytuje i cache'uje wyniki końcowej oceny i analizy błędów [GRZ-17]."""
+    path = Path(analysis_path_str) if analysis_path_str else (PROCESSED_DIR / "heldout_error_analysis.json")
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def build_area_result_and_quality_info(
+    area_id: str,
+    pred_result: dict[str, Any],
+    features_df: pd.DataFrame | None = None,
+    color_mode: str = "yield_scale",
+    heldout_analysis: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Buduje ustrukturyzowany pakiet informacji dla **Panelu informacji o wyniku i jakości danych ([GRZ-18])**:
+    1. Data prognozy (`target_date`), data odcięcia pogody (`issued_at`), zakres okna 21d,
+       data danych leśnych BDL/PRG oraz pełne znaczenie koloru na mapie i wyniku (`Warunek #1`).
+    2. Zakres treningu (`2025-09-01 .. 2025-10-12`, `N = 386`) i testu (`2025-10-13 .. 2025-11-02`, `N = 127`),
+       pokrycie wybranego powiatu raportami oraz ograniczenia dokładności lokalizacji (`Warunek #2`).
+    3. Opis wartości `szt./h` jako szacunku wyuczonego na raportach użytkowników `grzyby.pl` (`Warunek #3`).
+    4. Czytelne komunikaty dla braków danych (pogoda 21d, brak szczegółów BDL, `0` raportów w powiecie/teście)
+       oraz dla niewspieranego gatunku (`Warunek #4`).
+    5. Uwzględnienie wniosków z `[GRZ-17]` (MAE ogólne i horyzontowe, zaniżanie wysypów `> 40 szt./h`),
+       brak deklarowania lokalnej pewności statystycznej (`local_statistical_certainty_declared = False`)
+       oraz brak obietnicy gwarantowanych zbiorów (`Warunek #5` i `Zakres`).
+    """
+    norm_id = str(area_id).strip().zfill(4)
+    records_by_area: dict[str, dict[str, Any]] = pred_result.get("records_by_area", {})
+    rec = records_by_area.get(norm_id)
+
+    if rec is None:
+        raise KeyError(f"Brak powiatu area_id='{norm_id}' w wynikach predykcji.")
+
+    analysis = heldout_analysis if heldout_analysis is not None else load_heldout_error_analysis()
+
+    target_date_str = str(pred_result["target_date"])
+    issued_at_str = str(pred_result["issued_at"])
+    horizon_days = int(pred_result["horizon_days"])
+    t_issued = date.fromisoformat(issued_at_str)
+    window_21d_start = (t_issued - timedelta(days=20)).isoformat()
+    window_7d_start = (t_issued - timedelta(days=6)).isoformat()
+
+    color_info = explain_map_color_for_record(rec, color_mode=color_mode)
+
+    # Statystyki pokrycia wybranego powiatu raportami z features.parquet
+    county_total_reports = 0
+    county_train_reports = 0
+    county_test_reports = 0
+    county_precise_reports = 0
+    county_agg_reports = 0
+    county_zero_reports = 0
+    county_last_report_date: str | None = None
+    county_obs_mean_yield: float | None = None
+
+    if features_df is not None and not features_df.empty:
+        reg_col = "region_id" if "region_id" in features_df.columns else "area_id"
+        c_df = features_df[features_df[reg_col].astype(str).str.zfill(4) == norm_id]
+        county_total_reports = int(len(c_df))
+        if county_total_reports > 0:
+            if "split_2way" in c_df.columns:
+                county_train_reports = int((c_df["split_2way"] == "train").sum())
+                county_test_reports = int((c_df["split_2way"] == "test").sum())
+            if "point_represents_specific_forest" in c_df.columns:
+                county_precise_reports = int((c_df["point_represents_specific_forest"] == True).sum())  # noqa: E712
+                county_agg_reports = int((c_df["point_represents_specific_forest"] == False).sum())  # noqa: E712
+            if "yield_pcs_per_h" in c_df.columns:
+                county_zero_reports = int((c_df["yield_pcs_per_h"] == 0.0).sum())
+                county_obs_mean_yield = round(float(c_df["yield_pcs_per_h"].mean()), 2)
+            date_col = "observation_date" if "observation_date" in c_df.columns else "harvest_date"
+            if date_col in c_df.columns:
+                county_last_report_date = str(c_df[date_col].max())
+
+    # Pobierz dane o powiecie i horyzoncie z analizy [GRZ-17]
+    grz17_region_entry: dict[str, Any] = {}
+    for r_item in analysis.get("error_by_region", []):
+        if str(r_item.get("region_id")).zfill(4) == norm_id:
+            grz17_region_entry = r_item
+            break
+
+    if county_total_reports == 0 and grz17_region_entry:
+        county_train_reports = int(grz17_region_entry.get("train_count") or 0)
+        county_test_reports = int(grz17_region_entry.get("test_count") or 0)
+        county_total_reports = county_train_reports + county_test_reports
+
+    grz17_horizon_entry: dict[str, Any] = {}
+    for h_item in analysis.get("error_by_horizon", []):
+        if int(h_item.get("horizon_days") or 0) == horizon_days:
+            grz17_horizon_entry = h_item
+            break
+
+    scope_meta = analysis.get("evaluation_scope", {})
+    train_period_str = str(scope_meta.get("train_period") or "2025-09-01 .. 2025-10-12")
+    train_count_total = int(scope_meta.get("train_count") or 386)
+    test_period_str = str(scope_meta.get("test_period") or "2025-10-13 .. 2025-11-02")
+    test_count_total = int(scope_meta.get("test_count") or 127)
+    test_covered_counties = int(scope_meta.get("test_covered_counties") or 21)
+    test_uncovered_counties = int(scope_meta.get("test_uncovered_counties") or 9)
+
+    # Komunikaty o brakach danych (Warunek #4)
+    missing_data_messages: list[str] = []
+    is_weather_complete = bool(rec["is_available"])
+    has_bdl_stand = bool(rec["has_bdl_stand_data"])
+
+    if not is_weather_complete:
+        missing_d = int(rec.get("missing_weather_days_21d") or 0)
+        missing_data_messages.append(
+            f"BRAK DANYCH POGODOWYCH (OBSZAR NIEDOSTĘPNY): Dla daty odcięcia `{issued_at_str}` brakuje "
+            f"{missing_d} z 21 dni historii pogodowej ERA5-Land (status: `{rec['history_completeness']}`). "
+            f"Prognoza nie została wyznaczona (`NULL` — brak danych nie oznacza `0.0 szt./h`)."
+        )
+
+    if not has_bdl_stand:
+        missing_data_messages.append(
+            f"CZĘŚCIOWY BRAK DANYCH LEŚNYCH BDL: Powiat `{rec['area_name']} ({norm_id})` należy do 12 powiatów "
+            f"bez szczegółowej taksacji drzewostanowej BDL (`pine_share_pct = NULL`, `oak_beech_share_pct = NULL`, "
+            f"`spruce_share_pct = NULL`). Model wykorzystuje ogólną lesistość powiatu ({rec.get('forest_cover_pct') or '—'}%) "
+            f"oraz jawną flagę braku BDL (`missingindicator_*`), nigdy nie traktując `NULL` jako `0.0%` udziału gatunku."
+        )
+
+    if county_total_reports == 0:
+        missing_data_messages.append(
+            f"BRAK HISTORYCZNYCH RAPORTÓW W POWIECIE: W całym 63-dniowym zbiorze (`2025-09-01 .. 2025-11-02`) "
+            f"dla powiatu `{rec['area_name']} ({norm_id})` opublikowano `0` raportów na `grzyby.pl`. "
+            f"Zgodnie z zasadą `Brak raportu != 0.0 szt./h` potok ML stosuje bezpieczny fallback do globalnej "
+            f"średniej treningowej (16.55 szt./h) skorygowanej o lokalną pogodę i lesistość."
+        )
+    elif county_test_reports == 0:
+        missing_data_messages.append(
+            f"BRAK OBSERWACJI W ZBIORZE TESTOWYM [GRZ-17]: Powiat `{rec['area_name']} ({norm_id})` posiada "
+            f"{county_train_reports} raportów w zbiorze treningowym, ale `0` raportów w okresie testowym "
+            f"(`{test_period_str}`). Dla tego powiatu nie można empirycznie wyznaczyć błędu testowego MAE."
+        )
+
+    # Komunikat o gatunku (wspierany vs niewspierany — Warunek #4)
+    sp_filter = str(pred_result.get("species_filter") or "all")
+    is_sp_supported = bool(pred_result.get("is_species_supported", sp_filter in SUPPORTED_FORECAST_SPECIES))
+    unsupported_sp_msg = pred_result.get("unsupported_species_message")
+    if is_sp_supported:
+        sp_label = SPECIES_LABELS.get(sp_filter, sp_filter)
+        if sp_filter == "all":
+            species_status_message = (
+                f"Wspierany cel główny modelu: `{sp_label}`. Model ML był trenowany na zagregowanej "
+                f"wydajności ogólnej wszystkich gatunków leśnych (`yield_pcs_per_h`)."
+            )
+        else:
+            mult_val = rec.get("species_habitat_multiplier")
+            mult_str = f"{float(mult_val):.2f}x" if mult_val is not None else "1.00x (brak BDL)"
+            species_status_message = (
+                f"Wspierana grupa siedliskowa: `{sp_label}` (zastosowany mnożnik siedliskowy BDL: `{mult_str}`). "
+                f"Uwaga metodologiczna: ze względu na udział raportów wielogatunkowych (`mieszane` / `NULL` = 55.2% zbioru) "
+                f"system nie trenuje osobnego modelu ML dla pojedynczego gatunku, lecz waży prognozę ogólną składem drzewostanu BDL."
+            )
+    else:
+        species_status_message = str(unsupported_sp_msg)
+
+    # Wnioski z [GRZ-17] dla aktywnego horyzontu i powiatu (Warunek #5)
+    h_mae = grz17_horizon_entry.get("mae_pcs_per_h", 14.669)
+    h_spearman = grz17_horizon_entry.get("spearman_rho", 0.3662)
+    h_f1 = grz17_horizon_entry.get("macro_f1", 0.4518)
+    beats_cls = bool(grz17_horizon_entry.get("beats_powiat_cls_baseline_f1", horizon_days == 1))
+
+    if horizon_days == 1 and beats_cls:
+        horizon_eval_message = (
+            f"Ocena [GRZ-17] dla horyzontu H = 1 dzień (N = 127): model poprawia baseline powiatowy zarówno w regresji "
+            f"(MAE = {h_mae:.2f} vs 15.29 szt./h, Spearman = {h_spearman:+.4f}), jak i w klasyfikacji "
+            f"(Macro-F1 = {h_f1:.4f} vs 0.3918)."
+        )
+    else:
+        horizon_eval_message = (
+            f"OSTRZEŻENIE HORYZONTOWE [GRZ-17] dla H = {horizon_days} dni: dla wyprzedzenia {horizon_days}-dniowego "
+            f"skuteczność klasyfikatora (`Macro-F1 = {h_f1:.4f}`) SPADA PONIŻEJ prostego baseline'u dominanty "
+            f"powiatowej (`0.3918`), a błąd MAE rośnie do `{h_mae:.2f} szt./h` (Spearman = `{h_spearman:+.4f}`). "
+            f"Wynik dla H ≥ 2 dni należy traktować z podwyższoną ostrożnością."
+        )
+
+    county_test_mae = grz17_region_entry.get("mae_pcs_per_h")
+    if county_test_reports > 0 and county_test_mae is not None:
+        county_eval_message = (
+            f"W teście [GRZ-17] powiat `{rec['area_name']}` miał N_test = {county_test_reports} raportów "
+            f"(obserwowany błąd średni MAE = {float(county_test_mae):.2f} szt./h, śr. rzeczywista = "
+            f"{grz17_region_entry.get('mean_true_pcs_per_h')} szt./h vs śr. prognoza = "
+            f"{grz17_region_entry.get('mean_pred_pcs_per_h')} szt./h). "
+            f"Uwaga: próba N_test = {county_test_reports} jest zbyt mała do wyznaczenia lokalnego przedziału ufności."
+        )
+    else:
+        county_eval_message = (
+            f"W teście [GRZ-17] powiat `{rec['area_name']}` miał N_test = 0 raportów (jeden z 9 niepokrytych "
+            f"powiatów w okresie 13.10–02.11.2025) — lokalny błąd testowy w tym powiecie nie jest znany."
+        )
+
+    pred_val = rec.get("predicted_yield_pcs_per_h")
+    pred_label = (
+        f"{float(pred_val):.2f} {TARGET_UNIT} (szacunek z raportów, klasa: {rec['abundance_class']})"
+        if pred_val is not None
+        else "NIEDOSTĘPNY (NULL — brak wystarczających danych pogodowych)"
+    )
+
+    return {
+        "area_id": norm_id,
+        "area_name": str(rec["area_name"]),
+        "prediction_source": str(rec["prediction_source"]),
+        "model_version": str(rec["model_version"]),
+        "is_available": is_weather_complete,
+        "dates_and_result_meaning": {
+            "forecast_target_date": target_date_str,
+            "weather_data_cutoff_date": issued_at_str,
+            "horizon_days": horizon_days,
+            "weather_window_7d_range": f"{window_7d_start} .. {issued_at_str}",
+            "weather_window_21d_range": f"{window_21d_start} .. {issued_at_str}",
+            "forest_bdl_data_version": "BDL Lasy Państwowe / GUGiK PRG (stan 2026, pobrano 2026-11-08)",
+            "reports_dataset_period": "2025-09-01 .. 2025-11-02 (N = 513 zweryfikowanych raportów z grzyby.pl)",
+            "predicted_value_pcs_per_h": pred_val,
+            "predicted_value_label": pred_label,
+            "target_unit": TARGET_UNIT,
+            "unit_is_estimate_from_reports": True,
+            "unit_explanation": UNIT_AS_REPORT_ESTIMATE_NOTE,
+            "map_color_hex": color_info["hex"],
+            "map_color_rgba": color_info["rgba"],
+            "map_color_scale_label": color_info["scale_label"],
+            "map_color_meaning": color_info["explanation"],
+        },
+        "area_weather_and_habitat_preview": {
+            "area_id": norm_id,
+            "area_name": str(rec["area_name"]),
+            "total_area_km2": rec.get("total_area_km2"),
+            "distance_km": rec.get("distance_km"),
+            "in_radius": bool(rec.get("in_radius", True)),
+            "history_completeness": str(rec["history_completeness"]),
+            "missing_weather_days_21d": int(rec.get("missing_weather_days_21d") or 0),
+            "precip_lag_7d_mm": rec.get("precip_lag_7d_mm"),
+            "precip_lag_14d_mm": rec.get("precip_lag_14d_mm"),
+            "precip_lag_21d_mm": rec.get("precip_lag_21d_mm"),
+            "temp_min_night_c": rec.get("temp_min_night_c"),
+            "soil_moisture_0_7cm_m3m3": rec.get("soil_moisture_0_7cm_m3m3"),
+            "soil_temperature_0_7cm_c": rec.get("soil_temperature_0_7cm_c"),
+            "forest_cover_pct": rec.get("forest_cover_pct"),
+            "pine_share_pct": rec.get("pine_share_pct"),
+            "oak_beech_share_pct": rec.get("oak_beech_share_pct"),
+            "spruce_share_pct": rec.get("spruce_share_pct"),
+            "mean_stand_age_years": rec.get("mean_stand_age_years"),
+            "dominant_moisture_type": rec.get("dominant_moisture_type"),
+            "has_bdl_stand_data": has_bdl_stand,
+            "data_completeness_heuristic_score": rec.get("confidence_score"),
+        },
+        "training_scope_and_report_coverage": {
+            "training_period": train_period_str,
+            "training_reports_count": train_count_total,
+            "training_covered_counties": "27 z 30 powiatów woj. dolnośląskiego",
+            "heldout_test_period": test_period_str,
+            "heldout_test_reports_count": test_count_total,
+            "heldout_test_covered_counties": f"{test_covered_counties} z 30 powiatów ({test_uncovered_counties} bez raportów w teście)",
+            "county_total_reports": county_total_reports,
+            "county_train_reports": county_train_reports,
+            "county_test_reports": county_test_reports,
+            "county_point_precise_reports": county_precise_reports,
+            "county_aggregate_reports": county_agg_reports,
+            "county_zero_harvest_reports": county_zero_reports,
+            "county_historical_mean_yield_pcs_per_h": county_obs_mean_yield,
+            "county_last_report_date": county_last_report_date,
+            "location_accuracy_limitations": list(LOCATION_ACCURACY_LIMITATIONS_LIST),
+        },
+        "missing_data_and_species_alerts": {
+            "is_weather_history_complete": is_weather_complete,
+            "has_bdl_stand_data": has_bdl_stand,
+            "has_historical_reports": county_total_reports > 0,
+            "has_test_reports": county_test_reports > 0,
+            "species_filter": sp_filter,
+            "is_species_supported": is_sp_supported,
+            "species_status_message": species_status_message,
+            "missing_data_messages": missing_data_messages,
+        },
+        "grz17_trust_and_no_local_certainty": {
+            "local_statistical_certainty_declared": False,
+            "local_statistical_certainty_status": "NIE WYZNACZONO (brak lokalnego przedziału ufności i brak skalibrowanego prawdopodobieństwa)",
+            "local_certainty_disclaimer": LOCAL_STATISTICAL_CERTAINTY_DISCLAIMER,
+            "no_guaranteed_harvest_disclaimer": NO_GUARANTEED_HARVEST_DISCLAIMER,
+            "horizon_evaluation_message": horizon_eval_message,
+            "county_evaluation_message": county_eval_message,
+            "beats_classification_baseline_at_current_horizon": beats_cls,
+            "extreme_yield_underestimation_note": (
+                "Zgodnie z [GRZ-17] model dobrze trafia w zbiory umiarkowane (SREDNIO: MAE = 6.19 szt./h), "
+                "ale systematycznie zaniża skrajne wysypy (> 20 szt./h: MAE = 24.08 szt./h, średni bias -24.04 szt./h)."
+            ),
+        },
+    }
+

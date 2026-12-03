@@ -21,6 +21,40 @@ MODELS_DIR: Path = ROOT_DIR / "models"
 NOTEBOOKS_DIR: Path = ROOT_DIR / "notebooks"
 
 
+# Klucze traktowane jako wrażliwe sekrety — nigdy nie wyświetlane w UI ani logach ([GRZ-19])
+SENSITIVE_SECRET_KEYS: frozenset[str] = frozenset(
+    {
+        "GRZYBY_SESSION_COOKIE",
+        "MAPBOX_API_KEY",
+    }
+)
+
+
+def get_app_setting(key: str, default: str = "") -> str:
+    """
+    Bezpiecznie pobiera ustawienie konfiguracyjne poza publicznym kodem ([GRZ-19] Warunek #4):
+    1. ze zmiennych środowiskowych systemu (`os.environ`),
+    2. z magazynu sekretów Streamlit (`st.secrets` / `.streamlit/secrets.toml`), jeśli dostępny,
+    3. zwraca `default`, gdy zmienna nie została zdefiniowana.
+    Nigdy nie wymaga obecności pliku `.streamlit/secrets.toml` do poprawnego uruchomienia.
+    """
+    env_val = os.getenv(key)
+    if env_val is not None and str(env_val).strip() != "":
+        return str(env_val).strip()
+
+    try:
+        import streamlit as st
+
+        if key in st.secrets:
+            sec_val = st.secrets[key]
+            if sec_val is not None and str(sec_val).strip() != "":
+                return str(sec_val).strip()
+    except Exception:
+        pass
+
+    return default
+
+
 @dataclass(frozen=True)
 class RegionConfig:
     """Konfiguracja regionu pilotażowego (MVP)."""
@@ -39,7 +73,7 @@ class RegionConfig:
 
 
 PILOT_REGION = RegionConfig(
-    voivodeship_id=os.getenv("GRZYBY_REGION_TERYT", "02"),
+    voivodeship_id=get_app_setting("GRZYBY_REGION_TERYT", "02"),
     voivodeship_name="Województwo dolnośląskie",
     spatial_unit_name="powiat (4-znakowy kod TERYT)",
     spatial_key_name="area_id",

@@ -1559,6 +1559,66 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
             self.assertEqual(len(c_exp["rgba"]), 4)
             self.assertTrue(len(c_exp["explanation"]) > 20)
 
+    def test_deployment_readiness_and_restart_grz19(self) -> None:
+        """
+        Weryfikuje przygotowanie pod hosting Streamlit Community Cloud i uruchomienie po restarcie [GRZ-19]:
+        1. Kompletność artefaktów uruchomieniowych, zależności (`joblib`, `streamlit`) i konfiguracji `.streamlit/config.toml`.
+        2. Przenośność ścieżek (niezależnie od `cwd`) oraz sekrety poza publicznym kodem (`get_app_setting`, `.gitignore`).
+        3. Brak scrapingu i treningu przy odświeżeniu strony (analiza AST modułów runtime + trafienia w cache).
+        4. Odtworzenie identycznych wyników 1:1 po symulowanym twardym restarcie i budżet pamięci RAM (< 250 MB).
+        5. Obecność instrukcji wdrożenia i lokalnego uruchomienia awaryjnego na prezentację (`docs/deployment_and_runbook.md`, `scripts/run_local_presentation.ps1`).
+        """
+        import os
+
+        from src.config import get_app_setting
+        from src.deployment_check import run_full_deployment_readiness_audit
+
+        runbook_doc = ROOT_DIR / "docs" / "deployment_and_runbook.md"
+        ps_script = ROOT_DIR / "scripts" / "run_local_presentation.ps1"
+        verify_script = ROOT_DIR / "scripts" / "verify_deployment_readiness.py"
+        report_json = PROCESSED_DIR / "deployment_readiness_report.json"
+        streamlit_cfg = ROOT_DIR / ".streamlit" / "config.toml"
+        secrets_tpl = ROOT_DIR / ".streamlit" / "secrets.toml.example"
+        req_txt = ROOT_DIR / "requirements.txt"
+
+        self.assertTrue(runbook_doc.exists(), "Brak docs/deployment_and_runbook.md")
+        self.assertTrue(ps_script.exists(), "Brak scripts/run_local_presentation.ps1")
+        self.assertTrue(verify_script.exists(), "Brak scripts/verify_deployment_readiness.py")
+        self.assertTrue(report_json.exists(), "Brak data/processed/deployment_readiness_report.json")
+        self.assertTrue(secrets_tpl.exists(), "Brak .streamlit/secrets.toml.example")
+
+        cfg_text = streamlit_cfg.read_text(encoding="utf-8")
+        self.assertNotIn("headless = false", cfg_text)
+
+        req_text = req_txt.read_text(encoding="utf-8")
+        self.assertIn("streamlit", req_text)
+        self.assertIn("joblib", req_text)
+
+        runbook_text = runbook_doc.read_text(encoding="utf-8")
+        self.assertIn("Streamlit Community Cloud", runbook_text)
+        self.assertIn("Reboot app", runbook_text)
+        self.assertIn("Plan B", runbook_text)
+
+        # Sprawdzenie bezpiecznego pobierania ustawień poza kodem
+        self.assertEqual(get_app_setting("NIEISTNIEJACY_KLUCZ_TESTOWY", "domyslny"), "domyslny")
+        os.environ["TESTOWY_KLUCZ_GRZ19"] = "wartosc_env"
+        try:
+            self.assertEqual(get_app_setting("TESTOWY_KLUCZ_GRZ19", "domyslny"), "wartosc_env")
+        finally:
+            os.environ.pop("TESTOWY_KLUCZ_GRZ19", None)
+
+        # Pełny audyt gotowości wdrożeniowej i symulacja restartu
+        audit = run_full_deployment_readiness_audit()
+        self.assertTrue(audit["all_checks_passed"], f"Audyt GRZ-19 nie przeszedł: {audit}")
+        self.assertTrue(audit["artifacts_check"]["all_present"])
+        self.assertTrue(audit["paths_and_secrets_check"]["paths_portable"])
+        self.assertTrue(audit["paths_and_secrets_check"]["secrets_outside_public_code"])
+        self.assertTrue(audit["no_scraping_or_training_check"]["no_scraping_or_network_imports_in_runtime"])
+        self.assertTrue(audit["no_scraping_or_training_check"]["uses_streamlit_caching_in_app"])
+        self.assertTrue(audit["restart_and_memory_check"]["cache_hit_on_page_refresh"])
+        self.assertTrue(audit["restart_and_memory_check"]["restart_recovery_verified"])
+        self.assertTrue(audit["restart_and_memory_check"]["within_streamlit_cloud_memory_budget"])
+
 
 if __name__ == "__main__":
     unittest.main()

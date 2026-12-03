@@ -31,11 +31,24 @@ Skopiuj szablon `.env.example` do `.env` (plik `.env` jest ignorowany przez Git)
 cp .env.example .env
 ```
 
-### Krok 3: Uruchomienie aplikacji Streamlit
+### Krok 3: Uruchomienie aplikacji Streamlit (oraz tryb awaryjny na prezentację `[GRZ-19]`)
+- **Publiczna wersja wdrożona w chmurze (`Streamlit Community Cloud`):** **https://grzybobranie.streamlit.app/**
+
+Uruchomienie lokalne:
 ```bash
 streamlit run app.py
 ```
 Po uruchomieniu aplikacja jest dostępna w przeglądarce pod adresem **`http://localhost:8501`**.
+
+**Szybkie awaryjne uruchomienie prezentacyjne na Windows (jedna komenda wraz ze sprawdzeniem artefaktów po restarcie):**
+```powershell
+.\scripts\run_local_presentation.ps1
+```
+**Weryfikacja gotowości pod hosting Streamlit Community Cloud (`[GRZ-19]`):**
+```bash
+python scripts/verify_deployment_readiness.py
+```
+Pełna instrukcja wdrożenia na **Streamlit Community Cloud**, specyfikacja artefaktów, konfiguracja sekretów `st.secrets` oraz procedura awaryjna (Plan B) znajdują się w [`docs/deployment_and_runbook.md`](docs/deployment_and_runbook.md).
 
 ### Krok 4: Trening modelu ML, generowanie prognoz i predykcja poza notatnikiem (`[GRZ-14]`, `[GRZ-16]`)
 Odtworzenie pełnego treningu potoku Random Forest (`models/rf_yield_pipeline.joblib` oraz `models/rf_abundance_pipeline.joblib`) i zapis metadanych:
@@ -138,7 +151,10 @@ Aplikacja działa w oparciu o zatwierdzony po audycie kontrakt danych opisany w 
 │   ├── evaluation_protocol.md                # Dokumentacja podziału czasowego i modeli bazowych ([GRZ-13])
 │   ├── model_training.md                     # Dokumentacja potoku Random Forest, metadanych i predykcji ([GRZ-14])
 │   ├── prediction_input_contract.md          # Kontrakt wejścia do prognoz Point-in-Time ([GRZ-15])
-│   └── map_predictions_integration.md        # Dokumentacja połączenia modelu z mapą prognoz w Streamlit ([GRZ-16])
+│   ├── map_predictions_integration.md        # Dokumentacja połączenia modelu z mapą prognoz w Streamlit ([GRZ-16])
+│   ├── model_evaluation_and_errors.md        # Końcowa ocena modelu na teście i analiza błędów ([GRZ-17])
+│   ├── result_and_data_quality_panel.md      # Dokumentacja panelu objaśnienia wyniku i jakości danych ([GRZ-18])
+│   └── deployment_and_runbook.md             # Instrukcja wdrożenia na hosting Streamlit i Plan B na prezentację ([GRZ-19])
 └── data/                                     # Katalog danych
     ├── demo/                                 # Próbka demonstracyjna do budowy UI (is_demo = True, 30 powiatów)
     ├── sample/                               # Rzeczywiste próbki audytowe ze Sprintu 1 ([GRZ-03], [GRZ-04], [GRZ-05])
@@ -150,6 +166,9 @@ Aplikacja działa w oparciu o zatwierdzony po audycie kontrakt danych opisany w 
 
 ## 4. Dokumentacja projektu
 
+- [**Instrukcja Wdrożenia na Streamlit Community Cloud i Uruchomienia Awaryjnego (`docs/deployment_and_runbook.md`)**](docs/deployment_and_runbook.md) *(`[GRZ-19]`)*
+- [**Panel Informacji o Wyniku i Jakości Danych (`docs/result_and_data_quality_panel.md`)**](docs/result_and_data_quality_panel.md) *(`[GRZ-18]`)*
+- [**Końcowa Ocena Modelu na Odłożonym Teście i Analiza Błędów (`docs/model_evaluation_and_errors.md`)**](docs/model_evaluation_and_errors.md) *(`[GRZ-17]`)*
 - [**Integracja Modelu ML z Mapą Prognoz w Streamlit (`docs/map_predictions_integration.md`)**](docs/map_predictions_integration.md) *(`[GRZ-16]`)*
 - [**Kontrakt Wejścia do Prognoz Point-in-Time (`docs/prediction_input_contract.md`)**](docs/prediction_input_contract.md) *(`[GRZ-15]`)*
 - [**Pierwszy Model ML (Random Forest) i Kompletny Potok Predykcyjny (`docs/model_training.md`)**](docs/model_training.md) *(`[GRZ-14]`)*

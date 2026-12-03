@@ -1,0 +1,188 @@
+{
+  "task_id": "GRZ-19",
+  "generated_at_utc": "2026-12-02T20:11:53Z",
+  "target_hosting": "Streamlit Community Cloud (share.streamlit.io)",
+  "entrypoint": "app.py",
+  "recommended_python_version": "3.12",
+  "all_checks_passed": true,
+  "artifacts_check": {
+    "all_present": true,
+    "missing_files": [],
+    "checked_count": 20,
+    "total_size_mb": 3.598,
+    "artifacts": [
+      {
+        "path": "app.py",
+        "category": "entrypoint",
+        "description": "Główny plik wejściowy aplikacji Streamlit",
+        "exists": true,
+        "size_kb": 84.36
+      },
+      {
+        "path": "requirements.txt",
+        "category": "dependencies",
+        "description": "Specyfikacja zależności Pythona na hosting",
+        "exists": true,
+        "size_kb": 0.77
+      },
+      {
+        "path": ".streamlit/config.toml",
+        "category": "config",
+        "description": "Konfiguracja motywu i serwera Streamlit",
+        "exists": true,
+        "size_kb": 0.23
+      },
+      {
+        "path": ".streamlit/secrets.toml.example",
+        "category": "secrets_template",
+        "description": "Szablon sekretów poza kodem",
+        "exists": true,
+        "size_kb": 0.9
+      },
+      {
+        "path": ".env.example",
+        "category": "secrets_template",
+        "description": "Szablon lokalnych zmiennych środowiskowych",
+        "exists": true,
+        "size_kb": 0.83
+      },
+      {
+        "path": "models/rf_yield_pipeline.joblib",
+        "category": "model",
+        "description": "Zapisany potok regresyjny Random Forest [szt./h]",
+        "exists": true,
+        "size_kb": 776.71
+      },
+      {
+        "path": "models/rf_abundance_pipeline.joblib",
+        "category": "model",
+        "description": "Zapisany potok klasyfikacyjny Random Forest (3 klasy)",
+        "exists": true,
+        "size_kb": 797.13
+      },
+      {
+        "path": "models/model_metadata.json",
+        "category": "model_meta",
+        "description": "Metadane treningu i metryk modelu",
+        "exists": true,
+        "size_kb": 20.2
+      },
+      {
+        "path": "data/processed/areas.geojson",
+        "category": "data_processed",
+        "description": "30 poligonów powiatów woj. dolnośląskiego (EPSG:4326)",
+        "exists": true,
+        "size_kb": 137.09
+      },
+      {
+        "path": "data/processed/predictions.csv",
+        "category": "data_processed",
+        "description": "Prekomputowane prognozy ML (4500 wierszy)",
+        "exists": true,
+        "size_kb": 886.39
+      },
+      {
+        "path": "data/processed/features.parquet",
+        "category": "data_processed",
+        "description": "Zbiór cech Point-in-Time (N=513)",
+        "exists": true,
+        "size_kb": 97.17
+      },
+      {
+        "path": "data/processed/forest_features.parquet",
+        "category": "data_processed",
+        "description": "Cechy leśne BDL dla 30 powiatów",
+        "exists": true,
+        "size_kb": 12.27
+      },
+      {
+        "path": "data/processed/weather_daily.parquet",
+        "category": "data_processed",
+        "description": "Szereg dobowy pogody ERA5-Land (2910 wierszy)",
+        "exists": true,
+        "size_kb": 86.9
+      },
+      {
+        "path": "data/processed/weather.csv",
+        "category": "data_processed",
+        "description": "Tabela pogody dobowej (kontrakt CSV)",
+        "exists": true,
+        "size_kb": 175.53
+      },
+      {
+        "path": "data/processed/reports.parquet",
+        "category": "data_processed",
+        "description": "Zbiór raportów z grzyby.pl (518 wpisów)",
+        "exists": true,
+        "size_kb": 45.83
+      },
+      {
+        "path": "data/processed/reports_spatial.parquet",
+        "category": "data_processed",
+        "description": "Złączenie przestrzenne raportów z powiatami",
+        "exists": true,
+        "size_kb": 48.47
+      },
+      {
+        "path": "data/processed/heldout_error_analysis.json",
+        "category": "data_processed",
+        "description": "Wyniki ewaluacji testowej i analizy błędów [GRZ-17]",
+        "exists": true,
+        "size_kb": 20.96
+      },
+      {
+        "path": "data/demo/areas_demo.geojson",
+        "category": "data_demo",
+        "description": "Geometria powiatów w trybie demonstracyjnym",
+        "exists": true,
+        "size_kb": 136.18
+      },
+      {
+        "path": "data/demo/predictions_demo.csv",
+        "category": "data_demo",
+        "description": "Syntetyczne predykcje demonstracyjne",
+        "exists": true,
+        "size_kb": 3.66
+      },
+      {
+        "path": "data/sample/bdl_stands_sample_ds.geojson",
+        "category": "data_sample",
+        "description": "Warstwa 105 wydzieleń leśnych BDL",
+        "exists": true,
+        "size_kb": 353.29
+      }
+    ]
+  },
+  "paths_and_secrets_check": {
+    "paths_portable": true,
+    "path_violations": [],
+    "secrets_outside_public_code": true,
+    "secret_violations": [],
+    "env_in_gitignore": true,
+    "streamlit_secrets_in_gitignore": true,
+    "tracked_secret_files": []
+  },
+  "no_scraping_or_training_check": {
+    "no_scraping_or_network_imports_in_runtime": true,
+    "import_violations": [],
+    "uses_streamlit_caching_in_app": true
+  },
+  "restart_and_memory_check": {
+    "cwd_independent_paths_verified": true,
+    "models_loaded_cleanly": true,
+    "bundles_loaded_cleanly": true,
+    "cache_hit_on_page_refresh": true,
+    "restart_recovery_verified": true,
+    "sample_precomputed_0201_pcs_per_h": 17.3,
+    "sample_live_0206_pcs_per_h": 19.63,
+    "python_heap_current_mb": 10.62,
+    "python_heap_peak_mb": 12.88,
+    "within_streamlit_cloud_memory_budget": true
+  },
+  "sample_paths_verified": {
+    "processed_dir_exists": true,
+    "models_dir_exists": true,
+    "demo_dir_exists": true,
+    "sample_dir_exists": true
+  }
+}

@@ -60,6 +60,7 @@ from src.prediction_service import (
     load_precomputed_predictions_df,
     verify_map_predictions_against_direct_model,
 )
+from src.refresh_pipeline import load_predictions_freshness_status
 
 
 CUSTOM_CSS = """
@@ -1397,6 +1398,23 @@ def render_forecast_map_view(
         unsafe_allow_html=True,
     )
 
+    freshness_info = get_cached_predictions_freshness()
+    if freshness_info.get("is_stale"):
+        max_target = freshness_info.get("target_date_max", PRECOMPUTED_END_DATE)
+        min_target = freshness_info.get("target_date_min", PRECOMPUTED_START_DATE)
+        age_days = freshness_info.get("age_days_since_max_target")
+        ref_date = freshness_info.get("reference_date", "")
+        refreshed_at = freshness_info.get("refreshed_at_utc")
+        age_note = f" (sprzed {age_days} dni względem `{ref_date}`)" if age_days is not None and ref_date else ""
+        manifest_note = f" | Ostatnie odświeżenie manifestu: `{refreshed_at}`" if refreshed_at else ""
+        st.warning(
+            f"**Wyniki archiwalne (`{freshness_info.get('freshness_status', 'STALE_ARCHIVE')}`, `[GRZ-20]`):** "
+            f"Oglądasz **zapisane wyniki historyczne z sezonu 2025** "
+            f"(zakres prekomputowanych prognoz: `{min_target}` .. `{max_target}`, "
+            f"ostatnia data docelowa: `{max_target}`{age_note}), **a nie bieżącą prognozę „na dziś”**. "
+            f"Aktualizacja do bieżącej prognozy wymaga odświeżenia danych pogodowych.{manifest_note}"
+        )
+
     if not pred_result.get("is_species_supported", True):
         st.warning(
             f"**Niewspierany gatunek (`[GRZ-18]`):** {pred_result['unsupported_species_message']}"
@@ -1778,6 +1796,12 @@ def get_cached_demo_bundle() -> DatasetBundle:
 def get_cached_precomputed_predictions() -> pd.DataFrame | None:
     """Cache'uje prekomputowaną tabelę predictions.csv w pamięci procesu Streamlit ([GRZ-19])."""
     return load_precomputed_predictions_df()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def get_cached_predictions_freshness() -> dict[str, Any]:
+    """Sprawdza aktualność zapisanych prognoz (`STALE_ARCHIVE` vs `CURRENT`, [GRZ-20])."""
+    return load_predictions_freshness_status()
 
 
 def main() -> None:

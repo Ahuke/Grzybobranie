@@ -226,3 +226,31 @@ def write_refresh_manifest(
 
     atomic_write_via_temp(manifest_path, _writer)
     return manifest_path
+
+
+def load_predictions_freshness_status(
+    predictions_csv_path: Path = PROCESSED_DIR / "predictions.csv",
+    manifest_path: Path = PROCESSED_DIR / "refresh_manifest.json",
+    reference_date: str | date | None = None,
+) -> dict[str, Any]:
+    """
+    Zwraca aktualny status świeżości wyników (`assess_predictions_freshness`) wzbogacony
+    o metadane z `refresh_manifest.json` na potrzeby banera ostrzegawczego w UI (`[GRZ-20]`).
+    """
+    manifest_meta: dict[str, Any] = {}
+    if manifest_path.exists():
+        try:
+            manifest_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except Exception:
+            manifest_meta = {}
+
+    freshness = assess_predictions_freshness(
+        predictions_csv_path=predictions_csv_path,
+        reference_date=reference_date,
+    )
+    if not freshness.get("exists") and isinstance(manifest_meta.get("freshness"), dict):
+        freshness = dict(manifest_meta["freshness"])
+
+    freshness["refreshed_at_utc"] = manifest_meta.get("refreshed_at_utc")
+    freshness["manifest_mode"] = manifest_meta.get("mode")
+    return freshness

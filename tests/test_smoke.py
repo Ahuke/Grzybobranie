@@ -1323,6 +1323,7 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         from src.refresh_pipeline import (
             assess_predictions_freshness,
             atomic_write_via_temp,
+            load_predictions_freshness_status,
             safe_refresh_weather_step,
         )
 
@@ -1375,6 +1376,19 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
             self.assertEqual(fail_status["status"], "FAILED_PRESERVED_EXISTING")
             self.assertTrue(fail_status["preserved_existing"])
             self.assertEqual(len(pd.read_parquet(weather_parquet)), 1)
+
+        ui_freshness = load_predictions_freshness_status(
+            predictions_csv_path=preds_path,
+            manifest_path=manifest_path,
+            reference_date="2025-11-20",
+        )
+        self.assertTrue(ui_freshness["is_stale"])
+        self.assertEqual(ui_freshness["freshness_status"], "STALE_ARCHIVE")
+        self.assertEqual(ui_freshness["refreshed_at_utc"], manifest["refreshed_at_utc"])
+
+        app_text = (ROOT_DIR / "app.py").read_text(encoding="utf-8")
+        self.assertIn("load_predictions_freshness_status", app_text)
+        self.assertIn("STALE_ARCHIVE", app_text)
 
     def test_result_and_data_quality_panel_grz18(self) -> None:
         """

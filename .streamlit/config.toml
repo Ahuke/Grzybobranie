@@ -6,8 +6,10 @@ textColor = "#1F2421"
 font = "sans serif"
 
 [server]
-headless = false
-port = 8501
+maxUploadSize = 50
+
+[runner]
+fastReruns = true
 
 [browser]
 gatherUsageStats = false

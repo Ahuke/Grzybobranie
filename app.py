@@ -1611,7 +1611,7 @@ def render_forecast_map_view(
             records=in_filter_records,
             radius_km=float(radius_km),
             origin_label=selected_city,
-            enforce_radius_filter=(selected_region == "Wszystkie"),
+            enforce_radius_filter=(selected_county == "ALL"),
         )
         ranked_records = ranking_res["ranked_records"]
 

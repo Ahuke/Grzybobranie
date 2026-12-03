@@ -1404,6 +1404,8 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         self.assertTrue(all(r["distance_km"] <= 45.0 for r in real_rank["ranked_records"]))
         app_text = (ROOT_DIR / "app.py").read_text(encoding="utf-8")
         self.assertIn("build_area_ranking", app_text)
+        self.assertIn('enforce_radius_filter=(selected_county == "ALL")', app_text)
+        self.assertNotIn("selected_region", app_text)
 
     def test_result_and_data_quality_panel_grz18(self) -> None:
         """

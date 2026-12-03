@@ -60,6 +60,7 @@ from src.prediction_service import (
     load_precomputed_predictions_df,
     verify_map_predictions_against_direct_model,
 )
+from src.ranking import DISTANCE_METHODOLOGY_NOTE, build_area_ranking
 from src.refresh_pipeline import load_predictions_freshness_status
 
 
@@ -1624,21 +1625,32 @@ def render_forecast_map_view(
         )
 
         st.divider()
-        st.markdown(
-            f"#### Ranking powiatów na dzień `{pred_result['target_date']}` "
-            f"({len(available_records)} dostępnych, {len(unavailable_records)} niedostępnych)"
+        ranking_res = build_area_ranking(
+            records=in_filter_records,
+            radius_km=float(radius_km),
+            origin_label=selected_city,
+            enforce_radius_filter=(selected_county == "ALL"),
         )
-        if not in_filter_records:
+        ranked_records = ranking_res["ranked_records"]
+
+        st.markdown(
+            f"#### Ranking obszarów w promieniu `{int(radius_km)} km` od `{selected_city}` "
+            f"(na dzień `{pred_result['target_date']}` — {ranking_res['available_count']} dostępnych, "
+            f"{ranking_res['unavailable_count']} niedostępnych)"
+        )
+        st.caption(DISTANCE_METHODOLOGY_NOTE)
+        if not ranked_records:
             st.warning("Żaden powiat nie mieści się w aktywnym filtrze odległości/powiatu.")
         else:
             table_rows = []
-            for r in in_filter_records:
+            for r in ranked_records:
                 obs_info = obs_mean_by_area.get(r["area_id"])
                 table_rows.append(
                     {
+                        "Pozycja": r["rank_label"],
                         "TERYT": r["area_id"],
                         "Powiat": r["area_name"],
-                        "Odległość [km]": r["distance_km"],
+                        "Odległość do centroidu [km]": r["distance_km"],
                         "Dostępność": "DOSTĘPNY" if r["is_available"] else "NIEDOSTĘPNY",
                         "Prognoza ML [szt./h]": r["ml_yield_pcs_per_h"],
                         "Wskaźnik regułowy [szt./h]": r["rule_based_yield_pcs_per_h"],

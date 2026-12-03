@@ -4,7 +4,7 @@
 **Autorzy:** Tomasz Broda (`T7hom`), Dawid Leśniak (`Ahuke`)
 **Obszar pilotażowy:** Województwo dolnośląskie (`TERYT 02`, 30 powiatów, powierzchnia $19\,941{,}7\text{ km}^2$)
 **Okres badawczy:** `2025-09-01` – `2025-11-02` (9 tygodni sezonu jesiennego; historia pogody od `2025-08-01`)
-**Status dokumentu:** Wersja robocza v1.1 (obejmuje ukończone zadania `GRZ-01`–`GRZ-17`; pozostały dopracowania UI/wdrożeniowe `GRZ-18`–`GRZ-21`, `GRZ-23`–`GRZ-24`)
+**Status dokumentu:** Wersja robocza v1.2 (obejmuje ukończone zadania `GRZ-01`–`GRZ-21`; pozostały końcowe testy prezentacyjne i odbiór `GRZ-23`–`GRZ-24`)
 
 ---
 
@@ -218,20 +218,21 @@ Szczegółowa ewaluacja zapisana w [`docs/model_evaluation_and_errors.md`](model
 
 ## 8. Architektura aplikacji interaktywnej (Streamlit)
 
-Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/prediction_service.py`, `src/geo_utils.py`, `src/config.py`) realizuje interaktywny pulpit przestrzenny oparty na PyDeck i kontrakcie danych (`docs/data_contract.md`).
+Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/prediction_service.py`, `src/geo_utils.py`, `src/ranking.py`, `src/refresh_pipeline.py`, `src/deployment_check.py`, `src/config.py`) realizuje interaktywny pulpit przestrzenny oparty na PyDeck i kontrakcie danych (`docs/data_contract.md`).
 
-### Funkcjonalności zrealizowane (`[GRZ-02]`, `[GRZ-05]`, `[GRZ-12]`, `[GRZ-16]`, `[GRZ-17]`):
+### Funkcjonalności zrealizowane (`[GRZ-02]`, `[GRZ-05]`, `[GRZ-12]`, `[GRZ-16]`–`[GRZ-21]`):
 
 - **Mapa prognoz ML i integracja potoku (`[GRZ-16]`):** zintegrowano generator wejścia Point-in-Time (`[GRZ-15]`) z zapisanymi potokami `.joblib` (`[GRZ-14]`). Aplikacja obsługuje **`4 500` prekomputowanych prognoz** (`data/processed/predictions.csv`, `2025-10-13` – `2025-11-06`, `H = 1`) oraz przeliczanie na żywo dla horyzontów `H = 1..3` dni.
 - **Ścisłe rozdzielenie źródeł i skala `szt./h`:** wyraźne rozróżnienie etykiet `[WYNIK ML]`, `[WYNIK REGUŁOWY]`, `[OBSERWACJE TERENOWE]` i `[DANE DEMONSTRACYJNE (MOCK)]`; obszary o niepełnej historii otrzymują status `NIEDOSTEPNY` (`NULL`) zamiast sztucznej predykcji.
 - **Tryb rzeczywistych obserwacji (`N = 513`, `is_demo = False`, `[GRZ-12]`):** mapa 30 powiatów z kolorowaniem według wydajności lub pokrycia raportami, obsługą `BRAK DANYCH` (`0217`, `0262`), warstwą wyłącznie `479` precyzyjnych lokalizacji (`point_precise`) oraz inspekcją 1:1 rekordów źródłowych.
-- **Uczciwa komunikacja ograniczeń (`[GRZ-17]`):** panel metadanych modelu w `app.py` jawnie informuje o próbie testowej (`N = 127`, `21/30` powiatów), spadku klasyfikatora poniżej baseline'u dla `H = 2–3` dni oraz nieskalibrowanym charakterze wskaźnika `Pewność`.
+- **Uczciwa komunikacja ograniczeń i panel jakości danych (`[GRZ-17]`, `[GRZ-18]`):** panel [`docs/result_and_data_quality_panel.md`](result_and_data_quality_panel.md) wyjaśnia znaczenie koloru poligonu, datę danych i prognozy, pokrycie wybranego powiatu raportami, spadek klasyfikatora poniżej baseline'u dla `H = 2–3` dni, nieskalibrowany charakter wskaźnika `Pewność` oraz obsługę niewspieranego gatunku (bez deklarowania lokalnej pewności statystycznej i bez obiecywania gwarantowanych zbiorów).
+- **Ranking obszarów w zadanym promieniu (`[GRZ-21]`):** moduł `src/ranking.py` ([`docs/area_ranking.md`](area_ranking.md)) szereguje powiaty w promieniu Haversine (`EPSG:4326`) od wybranego punktu odniesienia (centroid powiatu, z jawnym zastrzeżeniem braku nawigacji drogowej) i zawsze spycha obszary bez danych (`NIEDOSTEPNY`) na koniec rankingu.
+- **Bezpieczne odświeżanie danych i oznaczanie starych wyników (`[GRZ-20]`):** moduł `src/refresh_pipeline.py` ([`docs/refresh_procedure.md`](refresh_procedure.md)) zapewnia atomowy zapis przez plik tymczasowy (ochrona przed nadpisaniem przy błędzie), manifest `data/processed/refresh_manifest.json` oraz jawny baner ostrzegawczy `STALE_ARCHIVE` w `app.py`, gdy wyświetlane wyniki pochodzą z archiwum sezonu 2025.
+- **Gotowość wdrożeniowa i plan awaryjny (`[GRZ-19]`):** konfiguracja pod Streamlit Cloud (`.streamlit/config.toml`, `src/deployment_check.py`, `scripts/verify_deployment_readiness.py`, [`docs/deployment_and_runbook.md`](deployment_and_runbook.md)), cache zasobów w pamięci procesu oraz skrypt lokalnego uruchomienia awaryjnego `scripts/run_local_presentation.ps1`.
 
-### Funkcjonalności w budowie / kolejce końcowej:
+### Funkcjonalności w kolejce końcowej:
 
-- `[ ]` Rozbudowa panelu informacji o wyniku i jakości danych (`[GRZ-18]`).
-- `[ ]` Ranking obszarów w zadanym promieniu (`[GRZ-21]`).
-- `[ ]` Odświeżanie danych przed demonstracją, test wdrożenia i pełna weryfikacja przepływu (`[GRZ-19]`, `[GRZ-20]`, `[GRZ-23]`, `[GRZ-24]`).
+- `[ ]` Końcowa weryfikacja przepływu E2E, testy przed prezentacją i odbiór projektu (`[GRZ-23]`, `[GRZ-24]`).
 
 ---
 

@@ -154,7 +154,10 @@ Aplikacja działa w oparciu o zatwierdzony po audycie kontrakt danych opisany w 
 │   ├── map_predictions_integration.md        # Dokumentacja połączenia modelu z mapą prognoz w Streamlit ([GRZ-16])
 │   ├── model_evaluation_and_errors.md        # Końcowa ocena modelu na teście i analiza błędów ([GRZ-17])
 │   ├── result_and_data_quality_panel.md      # Dokumentacja panelu objaśnienia wyniku i jakości danych ([GRZ-18])
-│   └── deployment_and_runbook.md             # Instrukcja wdrożenia na hosting Streamlit i Plan B na prezentację ([GRZ-19])
+│   ├── deployment_and_runbook.md             # Instrukcja wdrożenia na hosting Streamlit i Plan B na prezentację ([GRZ-19])
+│   ├── refresh_procedure.md                  # Procedura odświeżania danych i oznaczania starych wyników ([GRZ-20])
+│   ├── area_ranking.md                       # Metodologia rankingu obszarów w zadanym promieniu ([GRZ-21])
+│   └── e2e_user_flow_verification.md         # Raport weryfikacji scenariuszy użytkownika i naprawy błędów ([GRZ-23])
 └── data/                                     # Katalog danych
     ├── demo/                                 # Próbka demonstracyjna do budowy UI (is_demo = True, 30 powiatów)
     ├── sample/                               # Rzeczywiste próbki audytowe ze Sprintu 1 ([GRZ-03], [GRZ-04], [GRZ-05])
@@ -166,6 +169,9 @@ Aplikacja działa w oparciu o zatwierdzony po audycie kontrakt danych opisany w 
 
 ## 4. Dokumentacja projektu
 
+- [**Weryfikacja Scenariuszy Użytkownika i Scenariusz Demonstracji (`docs/e2e_user_flow_verification.md`)**](docs/e2e_user_flow_verification.md) *(`[GRZ-23]`)*
+- [**Ranking Obszarów w Zadanym Promieniu (`docs/area_ranking.md`)**](docs/area_ranking.md) *(`[GRZ-21]`)*
+- [**Procedura Odświeżania Danych i Wyników przed Demonstracją (`docs/refresh_procedure.md`)**](docs/refresh_procedure.md) *(`[GRZ-20]`)*
 - [**Instrukcja Wdrożenia na Streamlit Community Cloud i Uruchomienia Awaryjnego (`docs/deployment_and_runbook.md`)**](docs/deployment_and_runbook.md) *(`[GRZ-19]`)*
 - [**Panel Informacji o Wyniku i Jakości Danych (`docs/result_and_data_quality_panel.md`)**](docs/result_and_data_quality_panel.md) *(`[GRZ-18]`)*
 - [**Końcowa Ocena Modelu na Odłożonym Teście i Analiza Błędów (`docs/model_evaluation_and_errors.md`)**](docs/model_evaluation_and_errors.md) *(`[GRZ-17]`)*

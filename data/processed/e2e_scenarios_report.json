@@ -1,0 +1,89 @@
+{
+  "task_id": "GRZ-23",
+  "generated_at_utc": "2026-12-04T17:04:51Z",
+  "deployed_url_verified": "https://grzybobranie.streamlit.app/",
+  "total_scenarios": 10,
+  "passed_scenarios": 10,
+  "all_passed": true,
+  "key_ui_numbers_verified": {
+    "default_date_2025_10_19": {
+      "available_counties": "30 / 30",
+      "top_county_id": "0261",
+      "top_county_name": "powiat m. Jelenia Góra",
+      "max_yield_pcs_per_h": 26.35,
+      "mean_yield_pcs_per_h": 16.09,
+      "wysyp_counties_count": 9
+    },
+    "dataset_and_model_metrics": {
+      "valid_reports_total": 513,
+      "train_reports": 386,
+      "test_reports": 127,
+      "test_mae_pcs_per_h": 14.669,
+      "test_rmse_pcs_per_h": 22.292,
+      "test_spearman_rho": 0.3662,
+      "test_macro_f1": 0.4518
+    }
+  },
+  "scenarios": [
+    {
+      "scenario_id": "S01",
+      "name": "Scenariusz główny — domyślny widok mapy prognoz ML (2025-10-19, H=1, all, 160 km)",
+      "passed": true,
+      "summary": "Dostępne 30/30 pow., max=26.35 szt./h (0261), śr.=16.09 szt./h, WYSYP=9, audyt 1:1 z .joblib: OK."
+    },
+    {
+      "scenario_id": "S02",
+      "name": "Wybór punktu startowego, promienia 60 km, gatunku (borowik) i ranking obszarów [GRZ-21]",
+      "passed": true,
+      "summary": "W promieniu 60 km od Wrocławia: 11 pow., #1: powiat strzeliński (19.63 szt./h, 37.4 km)."
+    },
+    {
+      "scenario_id": "S03",
+      "name": "Predykcja na żywo poza CSV (2025-10-05, H=2 dni) i panel wyniku [GRZ-18]",
+      "passed": true,
+      "summary": "Tryb LIVE_PIPELINE (issued_at=2025-10-03), 30/30 pow., ostrzeżenie horyzontowe H=2 i brak lokalnej pewności statystycznej potwierdzone."
+    },
+    {
+      "scenario_id": "S04",
+      "name": "Brak danych pogodowych 21d (2025-08-11 i 2025-11-08 -> NIEDOSTĘPNY / NULL)",
+      "passed": true,
+      "summary": "Dla obu dat 0/30 dostępnych, predicted_yield_pcs_per_h=None (NULL != 0.0), kolor szary #B4B4B0, wszystkie wiersze rankingu mają pozycję '—' zamiast #1."
+    },
+    {
+      "scenario_id": "S05",
+      "name": "Niewspierany gatunek, brak taksacji BDL (0218) i 0 raportów w powiecie (0217)",
+      "passed": true,
+      "summary": "Niewspierany gatunek dostaje czytelny komunikat i mnożnik 1.00x; powiaty 0218 (brak BDL) i 0217 (0 raportów) mają dedykowane komunikaty ostrzegawcze."
+    },
+    {
+      "scenario_id": "S06",
+      "name": "Pusty filtr (wybrany powiat 0201 poza promieniem 25 km oraz 0 raportów dla 0217)",
+      "passed": true,
+      "summary": "Pusty filtr zwraca 0 powiatów w zasięgu bez wyjątku w rankingu i UI; w obserwacjach brak raportów zwraca status BRAK_DANYCH (mean=None, nigdy 0.0)."
+    },
+    {
+      "scenario_id": "S07",
+      "name": "Odporność na brak pliku (brak predictions.csv -> LIVE_PIPELINE; brak processed -> fallback DEMO)",
+      "passed": true,
+      "summary": "Brak predictions.csv automatycznie przełącza aplikację na LIVE_PIPELINE z identycznym wynikiem (0201); brak plików processed bezpiecznie przełącza na pakiet demo bez awarii."
+    },
+    {
+      "scenario_id": "S08",
+      "name": "Oznaczanie nieaktualnej prognozy (STALE_ARCHIVE) i weryfikacja manifestu odświeżania [GRZ-20]",
+      "passed": true,
+      "summary": "Względem 2026-12-04 status=STALE_ARCHIVE (wiek=393 dni); względem 2025-11-05 status=CURRENT."
+    },
+    {
+      "scenario_id": "S09",
+      "name": "Krzyżowa zgodność kluczowych liczb w UI z zapisanymi artefaktami (CSV / Parquet / JSON)",
+      "passed": true,
+      "summary": "Zgodność potwierdzona: N=513 (Train=386, Test=127), 2025-10-19 max=26.35, śr.=16.09, WYSYP=9, Test MAE=14.669, Spearman=0.3662, Macro-F1=0.4518."
+    },
+    {
+      "scenario_id": "S10",
+      "name": "Brak niezdefiniowanych symboli w app.py, tryb regułowy i przewodnik bez pomocy autora",
+      "passed": true,
+      "summary": "Tablica symboli app.py wolna od niezdefiniowanych zmiennych, tryb RULE_BASED_INDEX (30/30 pow.) oraz wbudowany 4-krokowy przewodnik dla samodzielnego przejścia scenariusza obecne."
+    }
+  ]
+}

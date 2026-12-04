@@ -1,6 +1,6 @@
 {
   "task_id": "GRZ-19",
-  "generated_at_utc": "2026-12-02T20:11:53Z",
+  "generated_at_utc": "2026-12-04T17:03:09Z",
   "target_hosting": "Streamlit Community Cloud (share.streamlit.io)",
   "entrypoint": "app.py",
   "recommended_python_version": "3.12",
@@ -8,43 +8,43 @@
   "artifacts_check": {
     "all_present": true,
     "missing_files": [],
-    "checked_count": 20,
-    "total_size_mb": 3.598,
+    "checked_count": 21,
+    "total_size_mb": 3.606,
     "artifacts": [
       {
         "path": "app.py",
         "category": "entrypoint",
         "description": "Główny plik wejściowy aplikacji Streamlit",
         "exists": true,
-        "size_kb": 84.36
+        "size_kb": 91.2
       },
       {
         "path": "requirements.txt",
         "category": "dependencies",
         "description": "Specyfikacja zależności Pythona na hosting",
         "exists": true,
-        "size_kb": 0.77
+        "size_kb": 0.79
       },
       {
         "path": ".streamlit/config.toml",
         "category": "config",
         "description": "Konfiguracja motywu i serwera Streamlit",
         "exists": true,
-        "size_kb": 0.23
+        "size_kb": 0.24
       },
       {
         "path": ".streamlit/secrets.toml.example",
         "category": "secrets_template",
         "description": "Szablon sekretów poza kodem",
         "exists": true,
-        "size_kb": 0.9
+        "size_kb": 0.92
       },
       {
         "path": ".env.example",
         "category": "secrets_template",
         "description": "Szablon lokalnych zmiennych środowiskowych",
         "exists": true,
-        "size_kb": 0.83
+        "size_kb": 0.84
       },
       {
         "path": "models/rf_yield_pipeline.joblib",
@@ -129,6 +129,13 @@
         "description": "Wyniki ewaluacji testowej i analizy błędów [GRZ-17]",
         "exists": true,
         "size_kb": 20.96
+      },
+      {
+        "path": "data/processed/refresh_manifest.json",
+        "category": "data_processed",
+        "description": "Manifest odświeżania danych i świeżości prognoz [GRZ-20]",
+        "exists": true,
+        "size_kb": 1.27
       },
       {
         "path": "data/demo/areas_demo.geojson",

@@ -55,6 +55,7 @@ data/processed/*
 !data/processed/heldout_error_analysis.json
 !data/processed/refresh_manifest.json
 !data/processed/deployment_readiness_report.json
+!data/processed/e2e_scenarios_report.json
 *.shp
 *.shx
 *.dbf

@@ -49,6 +49,7 @@ REQUIRED_RUNTIME_ARTIFACTS: list[dict[str, str]] = [
     {"path": "data/processed/reports.parquet", "category": "data_processed", "description": "Zbiór raportów z grzyby.pl (518 wpisów)"},
     {"path": "data/processed/reports_spatial.parquet", "category": "data_processed", "description": "Złączenie przestrzenne raportów z powiatami"},
     {"path": "data/processed/heldout_error_analysis.json", "category": "data_processed", "description": "Wyniki ewaluacji testowej i analizy błędów [GRZ-17]"},
+    {"path": "data/processed/refresh_manifest.json", "category": "data_processed", "description": "Manifest odświeżania danych i świeżości prognoz [GRZ-20]"},
     {"path": "data/demo/areas_demo.geojson", "category": "data_demo", "description": "Geometria powiatów w trybie demonstracyjnym"},
     {"path": "data/demo/predictions_demo.csv", "category": "data_demo", "description": "Syntetyczne predykcje demonstracyjne"},
     {"path": "data/sample/bdl_stands_sample_ds.geojson", "category": "data_sample", "description": "Warstwa 105 wydzieleń leśnych BDL"},
@@ -64,6 +65,8 @@ RUNTIME_PYTHON_MODULES: list[str] = [
     "src/prediction_service.py",
     "src/evaluation.py",
     "src/model_pipeline.py",
+    "src/ranking.py",
+    "src/refresh_pipeline.py",
 ]
 
 # Wzorce niedozwolone w kodzie publicznym (twarde ścieżki absolutne autora lub wyciek sekretów)

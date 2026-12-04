@@ -1731,6 +1731,47 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         self.assertTrue(audit["restart_and_memory_check"]["restart_recovery_verified"])
         self.assertTrue(audit["restart_and_memory_check"]["within_streamlit_cloud_memory_budget"])
 
+    def test_end_to_end_user_flow_and_edge_cases_grz23(self) -> None:
+        """
+        Weryfikuje cały przepływ użytkownika, przypadki brzegowe i zgodność liczb [GRZ-23]:
+        1. Obecność dokumentacji scenariuszy (`docs/e2e_user_flow_verification.md`) i raportu `e2e_scenarios_report.json`.
+        2. Zaliczenie wszystkich 10 scenariuszy E2E (`S01..S10`), w tym pustego filtra, braku pliku i nieaktualnej prognozy.
+        3. Brak niezdefiniowanych symboli globalnych w `app.py` (`check_app_has_no_undefined_globals`).
+        4. Zgodność 1:1 kluczowych liczb w UI z zapisanymi wynikami (`26.35`, `16.09`, `WYSYP=9`, `513/386/127`).
+        5. Obecność samowystarczalnego 4-krokowego przewodnika bez pomocy autora w `app.py` i dokumentacji.
+        """
+        import json
+
+        from src.e2e_flow_verifier import (
+            check_app_has_no_undefined_globals,
+            run_all_user_flow_scenarios,
+        )
+
+        doc_path = ROOT_DIR / "docs" / "e2e_user_flow_verification.md"
+        report_path = PROCESSED_DIR / "e2e_scenarios_report.json"
+        app_path = ROOT_DIR / "app.py"
+
+        self.assertTrue(doc_path.exists(), "Brak docs/e2e_user_flow_verification.md")
+        self.assertTrue(report_path.exists(), "Brak data/processed/e2e_scenarios_report.json")
+
+        sym_res = check_app_has_no_undefined_globals(app_path)
+        self.assertTrue(sym_res["passed"], f"Wykryto niezdefiniowane symbole w app.py: {sym_res}")
+
+        flow_res = run_all_user_flow_scenarios()
+        self.assertTrue(flow_res["all_passed"], f"Nie wszystkie scenariusze GRZ-23 przeszły: {flow_res}")
+        self.assertEqual(flow_res["total_scenarios"], 10)
+        self.assertEqual(flow_res["passed_scenarios"], 10)
+
+        saved_report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertTrue(saved_report["all_passed"])
+        self.assertEqual(saved_report["key_ui_numbers_verified"]["default_date_2025_10_19"]["max_yield_pcs_per_h"], 26.35)
+        self.assertEqual(saved_report["key_ui_numbers_verified"]["default_date_2025_10_19"]["wysyp_counties_count"], 9)
+
+        app_text = app_path.read_text(encoding="utf-8")
+        self.assertIn("Jak przejść główny scenariusz prezentacji", app_text)
+        self.assertIn("Pusty filtr przestrzenny", app_text)
+        self.assertIn("FileNotFoundError", app_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -26,6 +27,7 @@ from src.config import (
     OBSERVATION_SPECIES_FILTER_LABELS,
     PILOT_REGION,
     PREDICTION_SOURCE_METADATA,
+    PROCESSED_DIR,
     REFERENCE_CITIES,
     SPECIES_HABITAT_HINTS,
     SPECIES_LABELS,
@@ -56,6 +58,7 @@ from src.prediction_service import (
     PRECOMPUTED_END_DATE,
     PRECOMPUTED_START_DATE,
     build_area_result_and_quality_info,
+    clear_all_runtime_caches,
     generate_predictions_for_date,
     load_precomputed_predictions_df,
     verify_map_predictions_against_direct_model,
@@ -125,6 +128,23 @@ CUSTOM_CSS = """
         border: 1px solid #DCD9D0;
         border-radius: 4px;
         padding: 0.75rem 1rem;
+    }
+    div[data-testid="stMetricLabel"] p {
+        white-space: normal;
+        line-height: 1.25;
+    }
+    div[data-testid="stMetricValue"] {
+        font-size: 1.55rem;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    div[data-testid="stMetricDelta"] > div {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 1.3;
+    }
+    div[data-testid="stMetricDelta"] svg {
+        display: none;
     }
     .legend-bar {
         display: flex;
@@ -1130,7 +1150,7 @@ def render_result_and_data_quality_panel(
 
     # 1. Alerty o brakach danych i niewspieranym gatunku (Warunek #4)
     if not alerts["is_species_supported"]:
-        st.error(f"**Komunikat o niewspieranym gatunku:** {alerts['species_status_message']}")
+        st.warning(f"**Komunikat o niewspieranym gatunku:** {alerts['species_status_message']}")
     else:
         st.info(f"**Status wybranego gatunku:** {alerts['species_status_message']}")
 
@@ -1232,7 +1252,7 @@ def render_forecast_map_view(
     (`RULE_SUITABILITY_INDEX_v1.0`), z wyraźnym rozróżnieniem źródeł i obsługą obszarów niedostępnych.
     """
     source_meta = PREDICTION_SOURCE_METADATA[prediction_engine]
-    precomputed_df = get_cached_precomputed_predictions()
+    precomputed_df = get_cached_precomputed_predictions(_file_signature(PROCESSED_DIR / "predictions.csv"))
 
     min_d = datetime.date.fromisoformat(APP_FORECAST_MIN_DATE)
     max_d = datetime.date.fromisoformat(APP_FORECAST_MAX_DATE)
@@ -1399,8 +1419,31 @@ def render_forecast_map_view(
         unsafe_allow_html=True,
     )
 
-    freshness_info = get_cached_predictions_freshness()
-    if freshness_info.get("is_stale"):
+    with st.expander("Jak przejść główny scenariusz prezentacji (4 kroki — bez pomocy autora)", expanded=False):
+        st.markdown(
+            "1. **Krok 1 — Data i gatunek:** W lewym pasku wybierz scenariusz daty (np. *Szczyt października `2025-10-19`* "
+            "lub *Wczesny październik `2025-10-05`* dla przeliczenia na żywo) oraz gatunek grzyba.\n"
+            "2. **Krok 2 — Punkt startowy i promień:** Wybierz miasto odniesienia (np. *Wrocław*) i ustaw suwak "
+            "*Promień od punktu [km]* (np. na `60 km`), aby odfiltrować mapę i **Ranking obszarów** pod mapą.\n"
+            "3. **Krok 3 — Objaśnienie koloru i danych:** Najedź kursorem na powiat na mapie lub wskaż go w "
+            "**Panelu informacji o wyniku i jakości danych** pod mapą, aby sprawdzić pogodę z okna `21d`, lasy BDL i pokrycie raportami.\n"
+            "4. **Krok 4 — Przypadki brzegowe i audyt:** Wybierz scenariusz `2025-08-11` (test niepełnej historii 21d $\\rightarrow$ "
+            "`NIEDOSTĘPNY / NULL`) lub przejdź do zakładki *Weryfikacja zgodności mapy z modelem (1:1)*."
+        )
+
+    freshness_info = get_cached_predictions_freshness(
+        _file_signature(PROCESSED_DIR / "predictions.csv"),
+        _file_signature(PROCESSED_DIR / "refresh_manifest.json"),
+    )
+    freshness_status = str(freshness_info.get("freshness_status") or "")
+    if freshness_status in {"MISSING", "INVALID_OR_EMPTY"}:
+        st.warning(
+            f"**Brak prekomputowanego pliku `predictions.csv` (`{freshness_status}`):** "
+            f"Aplikacja automatycznie przełączyła się na przeliczanie prognoz na żywo z zapisanego potoku ML "
+            f"(`models/rf_yield_pipeline.joblib`). Aby odtworzyć plik CSV i manifest, uruchom: "
+            f"`python scripts/refresh_demo_data.py`."
+        )
+    elif freshness_info.get("is_stale"):
         max_target = freshness_info.get("target_date_max", PRECOMPUTED_END_DATE)
         min_target = freshness_info.get("target_date_min", PRECOMPUTED_START_DATE)
         age_days = freshness_info.get("age_days_since_max_target")
@@ -1409,7 +1452,7 @@ def render_forecast_map_view(
         age_note = f" (sprzed {age_days} dni względem `{ref_date}`)" if age_days is not None and ref_date else ""
         manifest_note = f" | Ostatnie odświeżenie manifestu: `{refreshed_at}`" if refreshed_at else ""
         st.warning(
-            f"**Wyniki archiwalne (`{freshness_info.get('freshness_status', 'STALE_ARCHIVE')}`, `[GRZ-20]`):** "
+            f"**Wyniki archiwalne (`{freshness_status or 'STALE_ARCHIVE'}`, `[GRZ-20]`):** "
             f"Oglądasz **zapisane wyniki historyczne z sezonu 2025** "
             f"(zakres prekomputowanych prognoz: `{min_target}` .. `{max_target}`, "
             f"ostatnia data docelowa: `{max_target}`{age_note}), **a nie bieżącą prognozę „na dziś”**. "
@@ -1429,7 +1472,14 @@ def render_forecast_map_view(
             f"prostej dominanty powiatowej (`0.369–0.381`). Wynik traktuj wyłącznie poglądowo."
         )
 
-    if unavailable_records:
+    if not in_filter_records:
+        st.warning(
+            f"**Pusty filtr przestrzenny (0 powiatów w zasięgu):** "
+            f"Żaden powiat z aktywnego filtra (`{county_options.get(selected_county, selected_county)}`) "
+            f"nie ma środka geometrycznego (centroidu) w promieniu `{int(radius_km)} km` od punktu `{selected_city}`. "
+            f"Zwiększ suwak *Promień od punktu [km]* na pasku bocznym lub wybierz *Wszystkie powiaty*."
+        )
+    elif unavailable_records:
         st.warning(
             f"**Obszary niedostępne ({len(unavailable_records)} z {len(in_filter_records)} powiatów w filtrze):** "
             f"Dla daty docelowej `{pred_result['target_date']}` (odcięcie pogody `{pred_result['issued_at']}`) "
@@ -1443,7 +1493,11 @@ def render_forecast_map_view(
     kpi1.metric(
         "Dostępność prognozy w filtrze",
         f"{len(available_records)} z {len(in_filter_records)} pow.",
-        delta=f"Niedostępne (brak danych): {len(unavailable_records)} pow.",
+        delta=(
+            "Pusty filtr przestrzenny (0 pow.)"
+            if not in_filter_records
+            else f"Niedostępne (brak danych): {len(unavailable_records)} pow."
+        ),
         delta_color="off",
     )
     if available_records:
@@ -1468,6 +1522,10 @@ def render_forecast_map_view(
             delta=f"{pred_result['model_version']}",
             delta_color="off",
         )
+    elif not in_filter_records:
+        kpi2.metric("Najwyższa prognoza", "BRAK W PROMIENIU", delta="0 powiatów spełnia filtr odległości", delta_color="off")
+        kpi3.metric("Średnia prognoza w filtrze", "NULL", delta="Zwiększ promień lub wybierz Wszystkie powiaty", delta_color="off")
+        kpi4.metric("Wersja i jednostka wyniku", pred_result["target_unit"], delta=pred_result["model_version"], delta_color="off")
     else:
         kpi2.metric("Najwyższa prognoza", "NIEDOSTĘPNA", delta="Brak wystarczających danych", delta_color="off")
         kpi3.metric("Średnia prognoza w filtrze", "NULL", delta="Wymagane pełne okno 21d", delta_color="off")
@@ -1779,11 +1837,20 @@ def render_forecast_map_view(
             st.info(
                 "**Zakres zaufania i ograniczenia modelu (`[GRZ-17]`):** "
                 "Ocena pochodzi z niewielkiej próby testowej (**N = 127**, **21/30** powiatów; dla 9 powiatów brak danych testowych). "
-                "Klasyfikator pokonuje baseline powiatowy (`0.3918`) wyłącznie dla horyzontu **H = 1 dzień** (`0.4518`), "
-                "natomiast dla **H = 2–3 dni** spada poniżej baseline'u (`0.369–0.381`), a skrajne wysypy (`> 40 szt./h`) są zaniżane. "
-                "Wskaźnik `Pewność` (`confidence_score`) i głosy klas są miarą heurystyczną / nieskalibrowanym wynikiem — "
+                "W ewaluacji horyzontowej przez generator wejścia `[GRZ-15]` (`heldout_error_analysis.json`) klasyfikator pokonuje baseline powiatowy (`0.3918`) "
+                "wyłącznie dla horyzontu **H = 1 dzień** (`Macro-F1 = 0.4518`; na cechach bezpośrednich `features.parquet`: `0.4596`), "
+                "natomiast dla **H = 2–3 dni** spada poniżej baseline'u (`0.369–0.381`), a skrajne wysypy (`> 20 szt./h`, a zwłaszcza `> 40 szt./h`) są zaniżane. "
+                "Wskaźnik kompletności (`confidence_score`) i głosy klas są miarą heurystyczną / nieskalibrowanym wynikiem — "
                 "nie stanowią skalibrowanego prawdopodobieństwa znalezienia grzybów."
             )
+
+
+def _file_signature(path: Path) -> tuple[bool, int, int]:
+    """Zwraca sygnaturę pliku (istnienie, mtime_ns, rozmiar), aby automatycznie odświeżyć cache po aktualizacji na dysku."""
+    if not path.exists():
+        return (False, 0, 0)
+    stat = path.stat()
+    return (True, int(stat.st_mtime_ns), int(stat.st_size))
 
 
 @st.cache_resource(show_spinner=False)
@@ -1805,14 +1872,21 @@ def get_cached_demo_bundle() -> DatasetBundle:
 
 
 @st.cache_resource(show_spinner=False)
-def get_cached_precomputed_predictions() -> pd.DataFrame | None:
-    """Cache'uje prekomputowaną tabelę predictions.csv w pamięci procesu Streamlit ([GRZ-19])."""
+def get_cached_precomputed_predictions(
+    preds_sig: tuple[bool, int, int] = (False, 0, 0),
+) -> pd.DataFrame | None:
+    """Cache'uje prekomputowaną tabelę predictions.csv z automatycznym unieważnieniem po zmianie pliku ([GRZ-19], [GRZ-20])."""
+    _ = preds_sig
     return load_precomputed_predictions_df()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def get_cached_predictions_freshness() -> dict[str, Any]:
-    """Sprawdza aktualność zapisanych prognoz (`STALE_ARCHIVE` vs `CURRENT`, [GRZ-20])."""
+def get_cached_predictions_freshness(
+    preds_sig: tuple[bool, int, int] = (False, 0, 0),
+    manifest_sig: tuple[bool, int, int] = (False, 0, 0),
+) -> dict[str, Any]:
+    """Sprawdza aktualność zapisanych prognoz (`STALE_ARCHIVE` vs `CURRENT`, [GRZ-20]) po każdej aktualizacji plików."""
+    _ = (preds_sig, manifest_sig)
     return load_predictions_freshness_status()
 
 
@@ -1859,30 +1933,38 @@ def main() -> None:
 
     audit_samples = get_cached_audit_samples()
 
-    if selected_mode == "ml_forecast":
-        real_bundle = get_cached_real_observations_bundle()
-        render_forecast_map_view(
-            real_bundle=real_bundle,
-            audit_samples=audit_samples,
-            prediction_engine="ML_MODEL",
-        )
-    elif selected_mode == "rule_forecast":
-        real_bundle = get_cached_real_observations_bundle()
-        render_forecast_map_view(
-            real_bundle=real_bundle,
-            audit_samples=audit_samples,
-            prediction_engine="RULE_BASED_INDEX",
-        )
-    elif selected_mode == "real":
-        real_bundle = get_cached_real_observations_bundle()
-        render_real_observations_view(real_bundle=real_bundle, audit_samples=audit_samples)
+    if selected_mode in {"ml_forecast", "rule_forecast", "real"}:
+        try:
+            real_bundle = get_cached_real_observations_bundle()
+            if selected_mode == "ml_forecast":
+                render_forecast_map_view(
+                    real_bundle=real_bundle,
+                    audit_samples=audit_samples,
+                    prediction_engine="ML_MODEL",
+                )
+            elif selected_mode == "rule_forecast":
+                render_forecast_map_view(
+                    real_bundle=real_bundle,
+                    audit_samples=audit_samples,
+                    prediction_engine="RULE_BASED_INDEX",
+                )
+            else:
+                render_real_observations_view(real_bundle=real_bundle, audit_samples=audit_samples)
+        except FileNotFoundError as exc:
+            st.error(
+                f"**Wykryto brak wymaganego pliku produkcyjnego lub artefaktu modelu (`[GRZ-23]`):** `{exc}`\n\n"
+                f"Aby odtworzyć dane i prognozy, uruchom w terminalu: `python scripts/refresh_demo_data.py` "
+                f"(lub `python scripts/train_model.py`). Poniżej automatycznie załadowano awaryjny tryb demonstracyjny (`data/demo/`)."
+            )
+            demo_bundle = get_cached_demo_bundle()
+            render_demo_predictions_view(bundle=demo_bundle, audit_samples=audit_samples)
     else:
         demo_bundle = get_cached_demo_bundle()
         render_demo_predictions_view(bundle=demo_bundle, audit_samples=audit_samples)
 
     with st.sidebar:
         st.divider()
-        with st.expander("Status wdrożenia i środowiska ([GRZ-19])", expanded=False):
+        with st.expander("Status wdrożenia i środowiska ([GRZ-19] / [GRZ-20])", expanded=False):
             public_url = get_app_setting("APP_PUBLIC_URL", "")
             url_txt = f"[{public_url}]({public_url})" if public_url else "Lokalna instancja / wpisz `APP_PUBLIC_URL` w `st.secrets`"
             st.caption(
@@ -1891,6 +1973,11 @@ def main() -> None:
                 f"- **Cache zasobów (`@st.cache_resource`):** aktywny (brak scrapingu i treningu przy odświeżeniu)\n"
                 f"- **Sekrety:** poza publicznym kodem (`st.secrets` / `.env`)"
             )
+            if st.button("Przeładuj dane z dysku", use_container_width=True):
+                st.cache_data.clear()
+                st.cache_resource.clear()
+                clear_all_runtime_caches()
+                st.rerun()
 
     st.markdown(
         f"<div class='footer-note'>{ACADEMIC_ATTRIBUTION}</div>",

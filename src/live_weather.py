@@ -499,23 +499,50 @@ def run_live_or_custom_forecast(
     forecast_days_used = sum(1 for d in window_21d_dates if d in forecast_dates_set)
     uses_weather_forecast = forecast_days_used > 0 or (target_date in forecast_dates_set)
 
+    is_v2_engine = prediction_engine == "ML_MODEL_V2"
+    base_engine = "ML_MODEL" if is_v2_engine else prediction_engine
+
     pred_res = generate_predictions_for_date(
         target_date=target_date,
         horizon_days=1,
         species_filter=species_filter,
-        prediction_engine=prediction_engine,
+        prediction_engine=base_engine,
         areas_by_id=areas_by_id,
         origin_lat=origin_lat,
         origin_lon=origin_lon,
         radius_km=radius_km,
         region_filter="ALL",
         precomputed_df=precomputed_df,
-        force_live=uses_weather_forecast,
+        force_live=(uses_weather_forecast or is_v2_engine),
         forest_lookup=forest_lookup,
         weather_lookup=w_lookup,
     )
 
     from src.model_pipeline import compute_species_habitat_multiplier
+    from src.model_v2 import (
+        MODEL_V2_REG_PATH,
+        MODEL_V2_VERSION,
+        compute_v2_species_multiplier,
+        score_dataframe_with_v2,
+    )
+
+    v2_by_area: dict[str, dict[str, Any]] = {}
+    if is_v2_engine and MODEL_V2_REG_PATH.exists():
+        from src.inference_features import build_prediction_inputs_batch
+        from src.prediction_service import SUFFICIENT_HISTORY_STATUSES
+
+        in_batch = build_prediction_inputs_batch(
+            issued_at=t_cutoff.isoformat(),
+            horizons=(1,),
+            region_ids=None,
+            forest_lookup=forest_lookup,
+            weather_lookup=w_lookup,
+        )
+        suff_df = in_batch[in_batch["history_completeness"].isin(SUFFICIENT_HISTORY_STATUSES)].copy()
+        if not suff_df.empty:
+            v2_scores = score_dataframe_with_v2(suff_df, species_filter=species_filter)
+            for (_, s_row), sc_item in zip(suff_df.iterrows(), v2_scores):
+                v2_by_area[str(s_row["area_id"]).strip().zfill(4)] = sc_item
 
     records: list[dict[str, Any]] = []
     records_by_area: dict[str, dict[str, Any]] = {}
@@ -523,6 +550,17 @@ def run_live_or_custom_forecast(
     for rec in pred_res["records"]:
         r = dict(rec)
         aid = r["area_id"]
+        if is_v2_engine and aid in v2_by_area:
+            v2_sc = v2_by_area[aid]
+            r["predicted_yield_pcs_per_h"] = v2_sc["predicted_yield_pcs_per_h"]
+            r["base_predicted_yield_pcs_per_h"] = v2_sc["base_predicted_yield_pcs_per_h"]
+            r["species_habitat_multiplier"] = v2_sc["species_habitat_multiplier"]
+            r["abundance_class"] = v2_sc["abundance_class"]
+            r["abundance_class_classifier"] = v2_sc["abundance_class_classifier"]
+            r["habitat_match_note"] = v2_sc["habitat_match_note"]
+            r["model_version"] = MODEL_V2_VERSION
+            r["ml_yield_pcs_per_h"] = v2_sc["predicted_yield_pcs_per_h"]
+
         raw_yield = r.get("predicted_yield_pcs_per_h")
         base_all_yield = r.get("base_predicted_yield_pcs_per_h")
         r["raw_model_yield_pcs_per_h"] = raw_yield
@@ -579,16 +617,33 @@ def run_live_or_custom_forecast(
             # Oblicz wydajność dla wszystkich 5 gatunków w tym powiecie
             sp_map: dict[str, dict[str, Any]] = {}
             for sp_key in MODELED_SPECIFIC_SPECIES:
-                mult_sp, note_sp = compute_species_habitat_multiplier(
-                    species_filter=sp_key,
-                    forest_cover_pct=r.get("forest_cover_pct"),
-                    pine_share_pct=r.get("pine_share_pct"),
-                    oak_beech_share_pct=r.get("oak_beech_share_pct"),
-                    spruce_share_pct=r.get("spruce_share_pct"),
-                    mean_stand_age_years=r.get("mean_stand_age_years"),
-                )
+                if is_v2_engine:
+                    mult_sp, note_sp = compute_v2_species_multiplier(
+                        species_filter=sp_key,
+                        target_date_str=target_date,
+                        forest_cover_pct=r.get("forest_cover_pct"),
+                        pine_share_pct=r.get("pine_share_pct"),
+                        oak_beech_share_pct=r.get("oak_beech_share_pct"),
+                        spruce_share_pct=r.get("spruce_share_pct"),
+                        mean_stand_age_years=r.get("mean_stand_age_years"),
+                        dominant_moisture_type=r.get("dominant_moisture_type"),
+                        elevation_m=r.get("grid_elevation_m"),
+                        soil_temp_c=r.get("soil_temperature_0_7cm_c"),
+                        precip_7d_mm=r.get("precip_lag_7d_mm"),
+                    )
+                else:
+                    mult_sp, note_sp = compute_species_habitat_multiplier(
+                        species_filter=sp_key,
+                        forest_cover_pct=r.get("forest_cover_pct"),
+                        pine_share_pct=r.get("pine_share_pct"),
+                        oak_beech_share_pct=r.get("oak_beech_share_pct"),
+                        spruce_share_pct=r.get("spruce_share_pct"),
+                        mean_stand_age_years=r.get("mean_stand_age_years"),
+                    )
                 sp_raw = round(max(0.0, float(base_all_yield) * mult_sp), 2)
-                sp_adj = round(max(0.0, sp_raw * eff_factor), 2)
+                # Dla v2 mnożnik gatunkowy ma już własną fenologię miesięczną, więc stosujemy tylko bezpiecznik termiczny
+                sp_guard = guard["thermal_factor"] if (is_v2_engine and apply_seasonal_guardrail) else eff_factor
+                sp_adj = round(max(0.0, sp_raw * sp_guard), 2)
                 sp_map[sp_key] = {
                     "species_key": sp_key,
                     "species_label": SPECIES_LABELS.get(sp_key, sp_key),
@@ -708,6 +763,7 @@ def build_7day_area_simulation_timeline(
 
     from src.inference_features import _cast_prediction_dataframe_types, build_prediction_input_row
     from src.model_pipeline import compute_species_habitat_multiplier
+    from src.model_v2 import MODEL_V2_REG_PATH, compute_v2_species_multiplier, load_v2_pipelines
     from src.prediction_service import (
         SUFFICIENT_HISTORY_STATUSES,
         compute_rule_based_suitability_yield,
@@ -719,7 +775,8 @@ def build_7day_area_simulation_timeline(
     w_lookup = w_bundle["weather_lookup"]
     forecast_dates_set: set[str] = w_bundle.get("forecast_dates_set") or set()
     forest_lookup, _ = load_cached_inference_reference()
-    reg_pipe, _ = load_saved_model_pipelines()
+    is_v2 = prediction_engine == "ML_MODEL_V2" and MODEL_V2_REG_PATH.exists()
+    reg_pipe, _ = load_v2_pipelines() if is_v2 else load_saved_model_pipelines()
 
     d0 = date.fromisoformat(start_date_str)
     aid = str(area_id).strip().zfill(4)
@@ -764,16 +821,31 @@ def build_7day_area_simulation_timeline(
         ab_cls = "NIEDOSTEPNY"
 
         if is_avail:
-            if prediction_engine == "ML_MODEL":
+            if prediction_engine in {"ML_MODEL", "ML_MODEL_V2"}:
                 base_y = ml_preds_by_idx[int(idx)]
-                mult, _ = compute_species_habitat_multiplier(
-                    species_filter=species_filter,
-                    forest_cover_pct=row.get("forest_cover_pct"),
-                    pine_share_pct=row.get("pine_share_pct"),
-                    oak_beech_share_pct=row.get("oak_beech_share_pct"),
-                    spruce_share_pct=row.get("spruce_share_pct"),
-                    mean_stand_age_years=row.get("mean_stand_age_years"),
-                )
+                if is_v2:
+                    mult, _ = compute_v2_species_multiplier(
+                        species_filter=species_filter,
+                        target_date_str=d_iso,
+                        forest_cover_pct=row.get("forest_cover_pct"),
+                        pine_share_pct=row.get("pine_share_pct"),
+                        oak_beech_share_pct=row.get("oak_beech_share_pct"),
+                        spruce_share_pct=row.get("spruce_share_pct"),
+                        mean_stand_age_years=row.get("mean_stand_age_years"),
+                        dominant_moisture_type=row.get("dominant_moisture_type"),
+                        elevation_m=row.get("grid_elevation_m"),
+                        soil_temp_c=row.get("soil_temperature_0_7cm_c"),
+                        precip_7d_mm=row.get("precip_lag_7d_mm"),
+                    )
+                else:
+                    mult, _ = compute_species_habitat_multiplier(
+                        species_filter=species_filter,
+                        forest_cover_pct=row.get("forest_cover_pct"),
+                        pine_share_pct=row.get("pine_share_pct"),
+                        oak_beech_share_pct=row.get("oak_beech_share_pct"),
+                        spruce_share_pct=row.get("spruce_share_pct"),
+                        mean_stand_age_years=row.get("mean_stand_age_years"),
+                    )
                 raw_y = round(max(0.0, base_y * mult), 2)
             else:
                 rule_r = compute_rule_based_suitability_yield(row, species_filter=species_filter)
@@ -848,6 +920,7 @@ def build_weekly_regional_matrix_and_recommendations(
 
     from src.inference_features import _cast_prediction_dataframe_types, build_prediction_input_row
     from src.model_pipeline import compute_species_habitat_multiplier
+    from src.model_v2 import MODEL_V2_REG_PATH, compute_v2_species_multiplier, load_v2_pipelines
     from src.prediction_service import (
         SUFFICIENT_HISTORY_STATUSES,
         compute_rule_based_suitability_yield,
@@ -857,7 +930,8 @@ def build_weekly_regional_matrix_and_recommendations(
     w_bundle = weather_bundle or fetch_live_and_forecast_weather()
     w_lookup = w_bundle["weather_lookup"]
     forest_lookup, _ = load_cached_inference_reference()
-    reg_pipe, _ = load_saved_model_pipelines()
+    is_v2_mat = prediction_engine == "ML_MODEL_V2" and MODEL_V2_REG_PATH.exists()
+    reg_pipe, _ = load_v2_pipelines() if is_v2_mat else load_saved_model_pipelines()
 
     areas_list = _load_areas_centroids()
     in_radius_areas: list[dict[str, Any]] = []
@@ -950,15 +1024,30 @@ def build_weekly_regional_matrix_and_recommendations(
             continue
 
         base_ml = ml_base_by_idx[int(idx)]
-        if prediction_engine == "ML_MODEL":
-            mult, _ = compute_species_habitat_multiplier(
-                species_filter=species_filter,
-                forest_cover_pct=row.get("forest_cover_pct"),
-                pine_share_pct=row.get("pine_share_pct"),
-                oak_beech_share_pct=row.get("oak_beech_share_pct"),
-                spruce_share_pct=row.get("spruce_share_pct"),
-                mean_stand_age_years=row.get("mean_stand_age_years"),
-            )
+        if prediction_engine in {"ML_MODEL", "ML_MODEL_V2"}:
+            if is_v2_mat:
+                mult, _ = compute_v2_species_multiplier(
+                    species_filter=species_filter,
+                    target_date_str=d_iso,
+                    forest_cover_pct=row.get("forest_cover_pct"),
+                    pine_share_pct=row.get("pine_share_pct"),
+                    oak_beech_share_pct=row.get("oak_beech_share_pct"),
+                    spruce_share_pct=row.get("spruce_share_pct"),
+                    mean_stand_age_years=row.get("mean_stand_age_years"),
+                    dominant_moisture_type=row.get("dominant_moisture_type"),
+                    elevation_m=row.get("grid_elevation_m"),
+                    soil_temp_c=row.get("soil_temperature_0_7cm_c"),
+                    precip_7d_mm=row.get("precip_lag_7d_mm"),
+                )
+            else:
+                mult, _ = compute_species_habitat_multiplier(
+                    species_filter=species_filter,
+                    forest_cover_pct=row.get("forest_cover_pct"),
+                    pine_share_pct=row.get("pine_share_pct"),
+                    oak_beech_share_pct=row.get("oak_beech_share_pct"),
+                    spruce_share_pct=row.get("spruce_share_pct"),
+                    mean_stand_age_years=row.get("mean_stand_age_years"),
+                )
             raw_y = round(max(0.0, base_ml * mult), 2)
         else:
             rule_r = compute_rule_based_suitability_yield(row, species_filter=species_filter)

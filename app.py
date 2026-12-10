@@ -50,6 +50,10 @@ from src.geo_utils import (
     enrich_geojson_with_real_observations,
     haversine_km,
 )
+from src.forest_grid_service import (
+    build_enriched_forest_heatmap_geojson,
+    score_forest_units_for_forecast,
+)
 from src.live_weather import (
     build_7day_area_simulation_timeline,
     build_species_opportunities_in_radius,
@@ -782,16 +786,16 @@ def render_forecast_and_simulation_view(
 
     # Ustawienia zaawansowane (zwinięte, aby nie zaśmiecać głównego ekranu)
     with st.expander("⚙️ Zaawansowane opcje silnika, korekty sezonowej i warstw mapy", expanded=False):
-        adv1, adv2, adv3 = st.columns([3.2, 3.2, 3.6])
+        adv1, adv2, adv3 = st.columns([3.4, 3.0, 3.6])
         with adv1:
             prediction_engine = st.selectbox(
                 "Silnik predykcji",
-                options=["ML_MODEL", "RULE_BASED_INDEX"],
-                format_func=lambda e: (
-                    "Model ML (Random Forest v1.0)"
-                    if e == "ML_MODEL"
-                    else "Jawny Wskaźnik Warunków (regułowy)"
-                ),
+                options=["ML_MODEL_V2", "ML_MODEL", "RULE_BASED_INDEX"],
+                format_func=lambda e: {
+                    "ML_MODEL_V2": "Model ML v2.0 (Monotoniczny HGB + Fenologia)",
+                    "ML_MODEL": "Model ML v1.0 (Random Forest — baseline)",
+                    "RULE_BASED_INDEX": "Jawny Wskaźnik Warunków (regułowy)",
+                }[e],
                 index=0,
             )
         with adv2:
@@ -1228,38 +1232,96 @@ def render_forecast_and_simulation_view(
         st.markdown("<div style='height:0.65rem;'></div>", unsafe_allow_html=True)
 
     # ==========================================================================
-    # SEKCJA 3: MAPA OKOLICY + RANKING NAJLEPSZYCH KIERUNKÓW W PROMIENIU
+    # SEKCJA 3: MAPA OKOLICY (KOMPLEKSY LEŚNE BEZ MIAST vs POWIATY) + RANKING LASÓW
     # ==========================================================================
+    forest_scores = score_forest_units_for_forecast(
+        county_forecast_result=pred_result,
+        origin_lat=resolved_loc.lat,
+        origin_lon=resolved_loc.lon,
+        radius_km=effective_radius_km,
+        species_filter=selected_species,
+        apply_seasonal_guardrail=apply_seasonal_guardrail,
+        areas_by_id=real_bundle.areas_by_id,
+        score_all_region_for_map=True,
+    )
+
     map_col, dir_col = st.columns([7.3, 4.2], gap="medium")
 
     with map_col:
+        map_granularity = st.radio(
+            "🗺️ Rozdzielczość przestrzenna mapy:",
+            options=["forests_only", "counties"],
+            index=0 if forest_scores.get("available") else 1,
+            format_func=lambda g: (
+                f"🌲 Tylko tereny zalesione — kompleksy leśne BDL (bez miast i pól, N={forest_scores.get('total_forest_units', 638)})"
+                if g == "forests_only"
+                else "🏛️ Całe powiaty (widok regionalny, N=30)"
+            ),
+            horizontal=True,
+        )
+
         enriched_geojson = enrich_geojson_with_predictions(
             real_bundle.areas_geojson,
             records_by_area,
             color_mode=color_mode,
         )
-        # Wyróżnij obrys powiatu użytkownika
         for feat in enriched_geojson.get("features", []):
             props = feat.get("properties", {})
             if props.get("area_id") == home_area_id:
                 props["line_color"] = [16, 48, 28, 255]
 
-        polygon_layer = pdk.Layer(
-            "GeoJsonLayer",
-            data=enriched_geojson,
-            opacity=0.78,
-            stroked=True,
-            filled=True,
-            extruded=False,
-            wireframe=True,
-            get_fill_color="properties.fill_color",
-            get_line_color="properties.line_color",
-            get_line_width=150,
-            line_width_min_pixels=1.6,
-            pickable=True,
-            auto_highlight=True,
-        )
-        deck_layers = [polygon_layer]
+        deck_layers: list[Any] = []
+        if map_granularity == "forests_only" and forest_scores.get("available"):
+            # Delikatne kontury granic powiatów w tle (bez wypełnienia miast i pól!)
+            deck_layers.append(
+                pdk.Layer(
+                    "GeoJsonLayer",
+                    data=enriched_geojson,
+                    opacity=0.25,
+                    stroked=True,
+                    filled=False,
+                    get_line_color=[95, 115, 100, 130],
+                    get_line_width=120,
+                    line_width_min_pixels=1.0,
+                    pickable=False,
+                )
+            )
+            forest_fc = build_enriched_forest_heatmap_geojson(forest_scores["scored_by_unit_id"])
+            if forest_fc:
+                deck_layers.append(
+                    pdk.Layer(
+                        "GeoJsonLayer",
+                        data=forest_fc,
+                        opacity=0.86,
+                        stroked=True,
+                        filled=True,
+                        extruded=False,
+                        get_fill_color="properties.fill_color",
+                        get_line_color="properties.line_color",
+                        get_line_width=45,
+                        line_width_min_pixels=0.8,
+                        pickable=True,
+                        auto_highlight=True,
+                    )
+                )
+        else:
+            deck_layers.append(
+                pdk.Layer(
+                    "GeoJsonLayer",
+                    data=enriched_geojson,
+                    opacity=0.78,
+                    stroked=True,
+                    filled=True,
+                    extruded=False,
+                    wireframe=True,
+                    get_fill_color="properties.fill_color",
+                    get_line_color="properties.line_color",
+                    get_line_width=150,
+                    line_width_min_pixels=1.6,
+                    pickable=True,
+                    auto_highlight=True,
+                )
+            )
 
         if show_bdl_stands and bdl_available:
             enriched_bdl = enrich_bdl_stands_geojson(audit_samples.get("bdl_stands_geojson"))
@@ -1355,57 +1417,132 @@ def render_forecast_and_simulation_view(
             st.warning(f"**Niewspierany gatunek:** {pred_result['unsupported_species_message']}")
 
     with dir_col:
-        top_dirs = [
-            r
-            for r in ranked_records
-            if r.get("is_available") and r.get("predicted_yield_pcs_per_h") is not None
-        ][:6]
-
-        dir_html = ""
-        if top_dirs:
-            for r in top_dirs:
-                fg_c, bg_c = _class_badge_style(r["abundance_class"])
-                is_home = " • Twój powiat" if r["area_id"] == home_area_id else ""
-                dir_html += (
-                    f"<div class='top-dir-item'>"
-                    f"<div>"
-                    f"<span class='rank-pill'>{r['rank_label']}</span>"
-                    f"<b>{r['area_name']}</b>"
-                    f"<div style='font-size:0.73rem;color:#556E5E;margin-left:33px;'>"
-                    f"{r['distance_km']} km w linii prostej{is_home} • lasy {r.get('forest_cover_pct') or '—'}%"
-                    f"</div>"
-                    f"</div>"
-                    f"<div style='text-align:right;white-space:nowrap;'>"
-                    f"<div style='font-weight:800;color:#174F2B;font-size:0.95rem;'>"
-                    f"{float(r['predicted_yield_pcs_per_h']):.1f} szt./h</div>"
-                    f"<span style='padding:1px 7px;border-radius:999px;background:{bg_c};color:{fg_c};"
-                    f"font-size:0.68rem;font-weight:700;'>{r['abundance_class']}</span>"
-                    f"</div>"
-                    f"</div>"
-                )
-        else:
-            dir_html = (
-                "<div style='padding:12px;border-radius:10px;background:#FBF3E4;color:#61420F;font-size:0.82rem;'>"
-                "Brak dostępnych powiatów w wybranym promieniu — przesuń suwak promienia w prawo."
-                "</div>"
-            )
-
-        st.markdown(
-            f"<div class='glass-card'>"
-            f"<div class='panel-kicker'>🏆 Gdzie jechać w okolicy ({target_date_str})</div>"
-            f"<p class='panel-heading'>Najlepsze powiaty w promieniu {radius_km} km od: {resolved_loc.display_name}</p>"
-            f"{dir_html}"
-            f"<div style='font-size:0.73rem;color:#536B5B;margin-top:6px;'>"
-            f"{DISTANCE_METHODOLOGY_NOTE}"
-            f"</div>"
-            f"</div>",
-            unsafe_allow_html=True,
+        tab_forests, tab_counties = st.tabs(
+            [
+                f"🌲 Konkretne lasy ({forest_scores.get('in_radius_forest_units', 0)})",
+                f"🏛️ Powiaty ({len(available_records)})",
+            ]
         )
+        with tab_forests:
+            top_f_list = forest_scores.get("top_forests") or []
+            if top_f_list:
+                f_html = ""
+                for f_idx, f_rec in enumerate(top_f_list[:6], start=1):
+                    fg_c, bg_c = _class_badge_style(f_rec["abundance_class"])
+                    f_html += (
+                        f"<div class='top-dir-item'>"
+                        f"<div style='min-width:0;'>"
+                        f"<span class='rank-pill'>#{f_idx}</span>"
+                        f"<b>{f_rec['forest_name']}</b> <span style='font-size:0.74rem;color:#4C6655;'>({f_rec['inspectorate_name']})</span>"
+                        f"<div style='font-size:0.72rem;color:#556E5E;margin-left:33px;'>"
+                        f"{f_rec['distance_km']} km • {f_rec['dominant_stand_label']} • {f_rec['elevation_m']:.0f} m n.p.m."
+                        f"</div>"
+                        f"<div style='font-size:0.71rem;color:#2E5E3E;margin-left:33px;margin-top:2px;'>"
+                        f"🍄 {', '.join(f_rec['top_species_labels'])} • "
+                        f"<a href='{f_rec['google_maps_url']}' target='_blank' style='color:#185C32;font-weight:700;text-decoration:none;'>"
+                        f"📍 Pinezka do lasu ↗</a>"
+                        f"</div>"
+                        f"</div>"
+                        f"<div style='text-align:right;white-space:nowrap;'>"
+                        f"<div style='font-weight:800;color:#174F2B;font-size:0.95rem;'>"
+                        f"{f_rec['predicted_yield_pcs_per_h']:.1f} szt./h</div>"
+                        f"<span style='padding:1px 7px;border-radius:999px;background:{bg_c};color:{fg_c};"
+                        f"font-size:0.68rem;font-weight:700;'>{f_rec['abundance_class']}</span>"
+                        f"</div>"
+                        f"</div>"
+                    )
+                st.markdown(
+                    f"<div class='glass-card'>"
+                    f"<div class='panel-kicker'>🌲 Najlepsze lasy w okolicy ({target_date_str})</div>"
+                    f"<p class='panel-heading'>Gdzie do lasu w promieniu {radius_km} km od: {resolved_loc.display_name}</p>"
+                    f"{f_html}"
+                    f"<div style='font-size:0.72rem;color:#536B5B;margin-top:5px;'>"
+                    f"Uwzględniono wyłącznie fizyczne obszary leśne BDL (bez miast i pól) z interpolacją pogody IDW i wysokością n.p.m."
+                    f"</div>"
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.info("Brak kompleksów leśnych w wybranym promieniu — zwiększ zasięg [km] u góry strony.")
+
+        with tab_counties:
+            top_dirs = [
+                r
+                for r in ranked_records
+                if r.get("is_available") and r.get("predicted_yield_pcs_per_h") is not None
+            ][:6]
+
+            dir_html = ""
+            if top_dirs:
+                for r in top_dirs:
+                    fg_c, bg_c = _class_badge_style(r["abundance_class"])
+                    is_home = " • Twój powiat" if r["area_id"] == home_area_id else ""
+                    dir_html += (
+                        f"<div class='top-dir-item'>"
+                        f"<div>"
+                        f"<span class='rank-pill'>{r['rank_label']}</span>"
+                        f"<b>{r['area_name']}</b>"
+                        f"<div style='font-size:0.73rem;color:#556E5E;margin-left:33px;'>"
+                        f"{r['distance_km']} km w linii prostej{is_home} • lasy {r.get('forest_cover_pct') or '—'}%"
+                        f"</div>"
+                        f"</div>"
+                        f"<div style='text-align:right;white-space:nowrap;'>"
+                        f"<div style='font-weight:800;color:#174F2B;font-size:0.95rem;'>"
+                        f"{float(r['predicted_yield_pcs_per_h']):.1f} szt./h</div>"
+                        f"<span style='padding:1px 7px;border-radius:999px;background:{bg_c};color:{fg_c};"
+                        f"font-size:0.68rem;font-weight:700;'>{r['abundance_class']}</span>"
+                        f"</div>"
+                        f"</div>"
+                    )
+            else:
+                dir_html = (
+                    "<div style='padding:12px;border-radius:10px;background:#FBF3E4;color:#61420F;font-size:0.82rem;'>"
+                    "Brak dostępnych powiatów w wybranym promieniu — przesuń suwak promienia w prawo."
+                    "</div>"
+                )
+
+            st.markdown(
+                f"<div class='glass-card'>"
+                f"<div class='panel-kicker'>🏆 Gdzie jechać w okolicy ({target_date_str})</div>"
+                f"<p class='panel-heading'>Najlepsze powiaty w promieniu {radius_km} km od: {resolved_loc.display_name}</p>"
+                f"{dir_html}"
+                f"<div style='font-size:0.73rem;color:#536B5B;margin-top:6px;'>"
+                f"{DISTANCE_METHODOLOGY_NOTE}"
+                f"</div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
 
     # ==========================================================================
     # SEKCJA 4: ROZWIJANE TABELE SZCZEGÓŁOWE, JAKOŚĆ DANYCH I AUDYT MODELU
     # ==========================================================================
     st.markdown("<div style='height:0.75rem;'></div>", unsafe_allow_html=True)
+
+    with st.expander(
+        f"🌲 Pełna tabela kompleksów leśnych BDL w promieniu {radius_km} km ({forest_scores.get('in_radius_forest_units', 0)} lasów — bez miast i pól)",
+        expanded=False,
+    ):
+        all_f = forest_scores.get("all_in_radius_forests") or []
+        if all_f:
+            f_rows = [
+                {
+                    "Las (Leśnictwo)": f["forest_name"],
+                    "Nadleśnictwo": f["inspectorate_name"],
+                    "Powiat": f["county_name"],
+                    "Odległość [km]": f["distance_km"],
+                    "Prognoza v2 [szt./h]": f["predicted_yield_pcs_per_h"],
+                    "Klasa": f["abundance_class"],
+                    "Drzewostan BDL": f["dominant_stand_label"],
+                    "Wysokość [m n.p.m.]": f["elevation_m"],
+                    "Pow. lasu [km²]": f["forest_area_km2"],
+                    "Polecane gatunki": ", ".join(f["top_species_labels"]),
+                    "Google Maps": f["google_maps_url"],
+                }
+                for f in all_f
+            ]
+            st.dataframe(pd.DataFrame(f_rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("Brak kompleksów leśnych w wybranym promieniu.")
 
     with st.expander(
         f"📋 Pełna tabela rankingu powiatów w zasięgu ({len(available_records)} dostępnych / {len(in_filter_records)} w promieniu {radius_km} km)",

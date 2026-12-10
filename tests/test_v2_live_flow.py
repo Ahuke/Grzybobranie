@@ -213,6 +213,81 @@ class TestV2LocationAndLiveForecastFlow(unittest.TestCase):
         self.assertTrue(check_app_has_no_undefined_globals(v2_app)["passed"])
         self.assertTrue(check_app_has_no_undefined_globals(v1_classic)["passed"])
 
+    def test_model_v2_monotonicity_phenology_and_bdl_forest_units(self) -> None:
+        import json
+
+        from src.forest_grid_service import (
+            build_enriched_forest_heatmap_geojson,
+            load_forest_units_table,
+            score_forest_units_for_forecast,
+        )
+        from src.model_v2 import (
+            MODEL_V2_META_PATH,
+            MODEL_V2_REG_PATH,
+            compute_v2_species_multiplier,
+        )
+
+        self.assertTrue(MODEL_V2_REG_PATH.exists())
+        self.assertTrue(MODEL_V2_META_PATH.exists())
+        meta_v2 = json.loads(MODEL_V2_META_PATH.read_text(encoding="utf-8"))
+        san = meta_v2["sanity_and_monotonicity_checks"]
+        self.assertTrue(san["monotonic_wet_ge_dry"])
+        self.assertGreater(san["autumn_wet_scenario_pcs_per_h"], san["autumn_dry_scenario_pcs_per_h"])
+        self.assertLess(san["winter_frost_scenario_pcs_per_h"], 1.5)
+
+        # Fenologia: w lipcu kurka ma wyższy mnożnik niż podgrzybek, a w październiku odwrotnie
+        m_kurka_jul, _ = compute_v2_species_multiplier(
+            "kurka", "2026-07-18", 50.0, 70.0, 20.0, 5.0, 65.0, "swieze", 220.0, 16.0, 15.0
+        )
+        m_podg_jul, _ = compute_v2_species_multiplier(
+            "podgrzybek_brunatny", "2026-07-18", 50.0, 70.0, 20.0, 5.0, 65.0, "swieze", 220.0, 16.0, 15.0
+        )
+        m_kurka_oct, _ = compute_v2_species_multiplier(
+            "kurka", "2026-10-18", 50.0, 70.0, 20.0, 5.0, 65.0, "swieze", 220.0, 10.0, 15.0
+        )
+        m_podg_oct, _ = compute_v2_species_multiplier(
+            "podgrzybek_brunatny", "2026-10-18", 50.0, 70.0, 20.0, 5.0, 65.0, "swieze", 220.0, 10.0, 15.0
+        )
+        self.assertGreater(m_kurka_jul, m_podg_jul)
+        self.assertGreater(m_podg_oct, m_kurka_oct)
+
+        # Weryfikacja wycięcia miast i pól z warstwy fizycznych leśnictw BDL
+        f_df = load_forest_units_table()
+        self.assertGreaterEqual(len(f_df), 500)
+        self.assertEqual(f_df["area_id"].nunique(), 30)
+        self.assertLess(float(f_df["forest_area_km2"].sum()), 9000.0)
+        wroc_forest_km2 = float(f_df[f_df["area_id"] == "0264"]["forest_area_km2"].sum())
+        self.assertLess(wroc_forest_km2, 45.0)  # Cały Wrocław ma ~293 km2, lasy tylko ~27 km2!
+
+        _, areas_by_id = load_areas_geojson(PROCESSED_DIR / "areas.geojson")
+        mock_bundle = _build_mock_open_meteo_live_bundle("2026-09-20")
+        pred_v2 = run_live_or_custom_forecast(
+            target_date="2026-09-22",
+            origin_lat=51.1079,
+            origin_lon=17.0385,
+            radius_km=60.0,
+            species_filter="podgrzybek_brunatny",
+            prediction_engine="ML_MODEL_V2",
+            areas_by_id=areas_by_id,
+            weather_bundle=mock_bundle,
+        )
+        f_scores = score_forest_units_for_forecast(
+            county_forecast_result=pred_v2,
+            origin_lat=51.1079,
+            origin_lon=17.0385,
+            radius_km=60.0,
+            species_filter="podgrzybek_brunatny",
+            areas_by_id=areas_by_id,
+            score_all_region_for_map=True,
+        )
+        self.assertTrue(f_scores["available"])
+        self.assertGreater(f_scores["in_radius_forest_units"], 20)
+        self.assertTrue(f_scores["top_forests"][0]["google_maps_url"].startswith("https://www.google.com/maps/"))
+
+        fc_map = build_enriched_forest_heatmap_geojson(f_scores["scored_by_unit_id"])
+        self.assertIsNotNone(fc_map)
+        self.assertEqual(len(fc_map["features"]), len(f_df))
+
 
 if __name__ == "__main__":
     unittest.main()

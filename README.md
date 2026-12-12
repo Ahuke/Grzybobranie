@@ -7,7 +7,7 @@
 ## 1. Szybki start — instalacja i uruchomienie aplikacji (`[GRZ-02]`, `[GRZ-05]`, `[GRZ-06]`, `[GRZ-12]`)
 
 ### Wymagania wstępne
-- **Python 3.11+** (zalecane użycie wirtualnego środowiska `.venv`)
+- **Python 3.11+** (zalecane użycie wirtualnego środowiska `.venv`; do wczytania modeli z repozytorium wymagany **`scikit-learn>=1.9.0`** zgodnie z `requirements.txt`)
 
 ### Krok 1: Utworzenie środowiska wirtualnego i instalacja zależności
 
@@ -40,22 +40,40 @@ streamlit run app.py
 ```
 Po uruchomieniu aplikacja jest dostępna w przeglądarce pod adresem **`http://localhost:8501`**.
 
-**Szybkie awaryjne uruchomienie prezentacyjne na Windows (jedna komenda wraz ze sprawdzeniem artefaktów po restarcie):**
+**Szybkie awaryjne uruchomienie prezentacyjne (jedna komenda wraz ze sprawdzeniem artefaktów po restarcie):**
+- **Windows (PowerShell):**
 ```powershell
 .\scripts\run_local_presentation.ps1
 ```
-**Weryfikacja gotowości pod hosting Streamlit Community Cloud (`[GRZ-19]`):**
+- **macOS / Linux (bash / zsh):**
 ```bash
-python scripts/verify_deployment_readiness.py
+./scripts/run_local_presentation.sh
 ```
-Pełna instrukcja wdrożenia na **Streamlit Community Cloud**, specyfikacja artefaktów, konfiguracja sekretów `st.secrets` oraz procedura awaryjna (Plan B) znajdują się w [`docs/deployment_and_runbook.md`](docs/deployment_and_runbook.md).
+Pełna instrukcja wdrożenia na **Streamlit Community Cloud**, specyfikacja artefaktów, konfiguracja sekretów `st.secrets` oraz procedura awaryjna (Plan B) znajdują się w [`docs/deployment_and_runbook.md`](docs/deployment_and_runbook.md), a wspólny scenariusz wystąpienia (podział ról na pokaz na żywo) w [`docs/demo_presentation_scenario.md`](docs/demo_presentation_scenario.md).
 
-### Krok 4: Trening modelu ML, generowanie prognoz i predykcja poza notatnikiem (`[GRZ-14]`, `[GRZ-16]`)
-Odtworzenie pełnego treningu potoku Random Forest (`models/rf_yield_pipeline.joblib` oraz `models/rf_abundance_pipeline.joblib`) i zapis metadanych:
+### Krok 4: Pełna kolejność odtworzenia potoku danych, modelu i prognoz (`[GRZ-07]`–`[GRZ-24]`)
+
+**Wymagane zasoby sprzętowe:** Python `3.11+`, ok. `15 MB` wolnego miejsca na dysku (`data/processed`: `2,3 MB`, `models`: `1,6 MB`, `docs`: `1,3 MB`) oraz `< 500 MB` RAM w trybie uruchomieniowym.
+
+Kolejność skryptów odtwarzających kompletny potok od danych wejściowych do gotowej aplikacji:
 ```bash
-python scripts/train_model.py
+python scripts/build_reports_dataset.py      # 1. ETL raportów -> data/processed/reports.parquet (518 -> 513)
+python scripts/build_spatial_features.py     # 2. GIS/BDL -> forest_features.parquet, reports_spatial.parquet
+python scripts/fetch_pilot_weather.py        # 3. Open-Meteo (z cache) -> weather_daily.parquet (2 910 wierszy)
+python scripts/build_features_dataset.py     # 4. Tabela Point-in-Time -> features.parquet (513 x 70)
+python scripts/evaluate_baseline.py          # 5. Podział czasowy i benchmarki baseline ([GRZ-13])
+python scripts/train_model.py                # 6. Trening potoku Random Forest i zapis models/*.joblib ([GRZ-14])
+python scripts/refresh_demo_data.py          # 7. Atomowe odtworzenie predictions.csv i manifestu ([GRZ-20])
+python scripts/evaluate_heldout_errors.py    # 8. Ocena na teście Out-of-Time i analiza błędów ([GRZ-17])
+python scripts/verify_user_flow_grz23.py     # 9. Weryfikacja 10 scenariuszy E2E ([GRZ-23])
+
+# Opcjonalnie — odtworzenie rozszerzonego potoku produkcyjnego v2 (2022-2025, 638 lasów BDL):
+python scripts/build_bdl_forest_units.py     # Budowa warstwy 638 kompleksów leśnych BDL
+python scripts/fetch_grzyby_multiseason.py   # Zbiór wielosezonowy 2022-2025
+python scripts/align_multiseason_weather.py  # Pogoda ERA5-Land dla 2022-2025
+python scripts/train_model_v2.py             # Trening hgb_multiseason_v2.1 + 5 modeli gatunków
 ```
-Wykonanie przykładowej predykcji z gotowego artefaktu bez uruchamiania całego treningu (`models/example_input.json` $\rightarrow$ `models/example_output.json`):
+Wykonanie przykładowej predykcji z gotowego artefaktu bez ponownego treningu (`models/example_input.json` $\rightarrow$ `models/example_output.json`):
 ```bash
 python scripts/predict_example.py
 ```
@@ -193,8 +211,12 @@ Aplikacja działa w oparciu o zatwierdzony po audycie kontrakt danych opisany w 
 
 ---
 
-## 5. Źródła danych i klauzula akademicka
+## 5. Źródła danych, ograniczenia udostępniania i klauzula akademicka
 
 - **Raporty o zbiorach grzybów:** Dane o zbiorach pochodzą z portalu `grzyby.pl` – © **Marek Snowarski**, *Grzyby Polski, atlas grzybów* ([www.grzyby.pl](https://www.grzyby.pl)). Projekt ma charakter wyłącznie dydaktyczny (praca studencka na zaliczenie przedmiotu) i niekomercyjny.
+- **Ograniczenia udostępniania i sposób uzyskania niepublikowanych zasobów (`[GRZ-24]`):**
+  - Surowe zrzuty HTML po zalogowaniu (`data/raw/*.html`) oraz plik poświadczeń (`.env`) **nie są publikowane w repozytorium Git** ze względu na ochronę prywatności użytkowników portalu i zasady dostępu do serwisu.
+  - W celu pełnego, powtarzalnego odtworzenia potoku bez dostępu do `data/raw/*.html`, w repozytorium udostępniono **zanonimizowany snapshot wejściowy** [`data/sample/reports_raw_518_ds.json`](data/sample/reports_raw_518_ds.json) (automatycznie wykorzystywany przez `scripts/build_reports_dataset.py`) oraz zarchiwizowane dane pogodowe/leśne w `data/processed/`.
+  - W przypadku chęci rozszerzenia zbioru o kolejne sezony należy uzyskać zgodę administratora `grzyby.pl` (Marka Snowarskiego), pobrać tygodniowe zestawienia po zalogowaniu i umieścić je w `data/raw/` (szczegóły konfiguracji w `.env.example`).
 - **Dane meteorologiczne i glebowe:** [Open-Meteo Historical & Forecast API](https://open-meteo.com/) (reanaliza ECMWF ERA5-Land, siatka ~9 km; wilgotność i temperatura gleby stanowią wynik modelu numerycznego, a nie pomiaru terenowego *in-situ*).
 - **Dane o siedliskach leśnych i granicach:** Bank Danych o Lasach ([BDL](https://www.bdl.lasy.gov.pl/) – Lasy Państwowe / BULiGL, stan `2026`) oraz Państwowy Rejestr Granic (GUGiK PRG).

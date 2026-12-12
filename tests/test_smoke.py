@@ -1772,6 +1772,41 @@ class TestAppSkeletonAndRegionSmoke(unittest.TestCase):
         self.assertIn("Pusty filtr przestrzenny", app_text)
         self.assertIn("FileNotFoundError", app_text)
 
+    def test_reproducibility_and_demo_scenario_grz24(self) -> None:
+        """
+        Weryfikuje domknięcie projektu i scenariusz demonstracji [GRZ-24]:
+        1. README zawiera kolejność kroków, wymagane zasoby, źródła danych i ograniczenia udostępniania.
+        2. Scenariusz wystąpienia (`docs/demo_presentation_scenario.md`) określa role obu osób.
+        3. Oznaczono wersję demonstracyjną (`is_demo = True`) oraz lokalne alternatywy awaryjne
+           (`run_local_presentation.ps1` i `run_local_presentation.sh`).
+        4. Zanonimizowany snapshot `reports_raw_518_ds.json` umożliwia odtworzenie bez `data/raw/`.
+        """
+        readme_path = ROOT_DIR / "README.md"
+        scenario_path = ROOT_DIR / "docs" / "demo_presentation_scenario.md"
+        sh_path = ROOT_DIR / "scripts" / "run_local_presentation.sh"
+        ps1_path = ROOT_DIR / "scripts" / "run_local_presentation.ps1"
+        snapshot_path = ROOT_DIR / "data" / "sample" / "reports_raw_518_ds.json"
+
+        self.assertTrue(readme_path.exists())
+        self.assertTrue(scenario_path.exists(), "Brak docs/demo_presentation_scenario.md")
+        self.assertTrue(sh_path.exists(), "Brak scripts/run_local_presentation.sh")
+        self.assertTrue(ps1_path.exists(), "Brak scripts/run_local_presentation.ps1")
+        self.assertTrue(snapshot_path.exists(), "Brak data/sample/reports_raw_518_ds.json")
+
+        readme_text = readme_path.read_text(encoding="utf-8")
+        self.assertIn("build_reports_dataset.py", readme_text)
+        self.assertIn("train_model.py", readme_text)
+        self.assertIn("refresh_demo_data.py", readme_text)
+        self.assertIn("reports_raw_518_ds.json", readme_text)
+        self.assertIn("Ograniczenia udostępniania", readme_text)
+
+        scenario_text = scenario_path.read_text(encoding="utf-8")
+        self.assertIn("Tomasz", scenario_text)
+        self.assertIn("Dawid", scenario_text)
+        self.assertIn("is_demo = True", scenario_text)
+        self.assertIn("run_local_presentation.sh", scenario_text)
+        self.assertIn("run_local_presentation.ps1", scenario_text)
+
 
 if __name__ == "__main__":
     unittest.main()

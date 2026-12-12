@@ -1,0 +1,263 @@
+{
+  "model_version": "hgb_multiseason_v2.1",
+  "trained_at_utc": "2026-12-11T17:57:56+00:00",
+  "architecture": "V2DomainFeatureProcessor + TransformedTargetRegressor(log1p/expm1, HistGradientBoostingRegressor(loss='absolute_error', monotonic_cst)) + 5x Species HistGradientBoostingClassifier",
+  "unique_real_train_observations_pre_cutoff": 3523,
+  "train_real_observations": 3900,
+  "extra_historical_seasons_observations": 3137,
+  "offseason_and_drought_anchors_count": 54,
+  "heldout_test_observations": 127,
+  "season_recency_weights": {
+    "2022": 0.5,
+    "2023": 0.95,
+    "2024": 0.85,
+    "2025": 1.8
+  },
+  "features_and_monotonic_constraints": [
+    {
+      "feature": "precip_lag_21d_mm",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "precip_slice_15_21d_mm",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "precip_slice_8_14d_mm",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "precip_lag_7d_mm",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "rainy_days_lag_14d_count",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "forest_x_precip_21d",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "soil_moisture_0_7cm_m3m3",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "soil_moisture_mean_14d_m3m3",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "frost_nights_lag_7d_count",
+      "monotonic_cst": -1
+    },
+    {
+      "feature": "soil_temperature_0_7cm_c",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "soil_temp_mean_7d_c",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "temp_mean_14d_c",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "temp_min_night_c",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "temp_min_lag_3d_c",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "forest_cover_pct",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "pine_share_pct",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "oak_beech_share_pct",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "spruce_share_pct",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "mean_stand_age_years",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "moisture_code_num",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "grid_elevation_m",
+      "monotonic_cst": 0
+    },
+    {
+      "feature": "county_hist_mean_reg",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "county_hist_wysyp_reg",
+      "monotonic_cst": 1
+    },
+    {
+      "feature": "is_weekend",
+      "monotonic_cst": 0
+    }
+  ],
+  "removed_spurious_features": [
+    "wind_speed_mean_7d_kmh"
+  ],
+  "county_prior_smoothing": 16.0,
+  "species_models_summary": {
+    "trained_on_positive_baskets": 3063,
+    "base_rates": {
+      "podgrzybek_brunatny": 0.6037,
+      "borowik_szlachetny": 0.601,
+      "kurka": 0.144,
+      "maslak_zwyczajny": 0.3036,
+      "kania": 0.1489
+    },
+    "positive_counts": {
+      "podgrzybek_brunatny": 1849,
+      "borowik_szlachetny": 1841,
+      "kurka": 441,
+      "maslak_zwyczajny": 930,
+      "kania": 456
+    }
+  },
+  "heldout_test_comparison_2025_10_13_to_11_02": {
+    "v2_regression_metrics": {
+      "sample_count": 127,
+      "mae_pcs_per_h": 14.628,
+      "rmse_pcs_per_h": 21.416,
+      "pearson_r": 0.3102,
+      "spearman_rho": 0.3255,
+      "r2_score": 0.0763,
+      "r2_interpretable": true
+    },
+    "v2_forest_level_regression_metrics": {
+      "sample_count": 138,
+      "mae_pcs_per_h": 14.858,
+      "rmse_pcs_per_h": 20.968,
+      "pearson_r": 0.3022,
+      "spearman_rho": 0.3197,
+      "r2_score": 0.0771,
+      "r2_interpretable": true
+    },
+    "v1_regression_metrics": {
+      "sample_count": 127,
+      "mae_pcs_per_h": 14.67,
+      "rmse_pcs_per_h": 22.293,
+      "pearson_r": 0.3345,
+      "spearman_rho": 0.3662,
+      "r2_score": -0.0009,
+      "r2_interpretable": true
+    },
+    "v2_classification_metrics": {
+      "sample_count": 127,
+      "macro_f1": 0.3175,
+      "weighted_f1": 0.3575,
+      "confusion_matrix": [
+        [
+          2,
+          3,
+          10
+        ],
+        [
+          5,
+          5,
+          47
+        ],
+        [
+          0,
+          4,
+          51
+        ]
+      ],
+      "labels": [
+        "BRAK",
+        "SREDNIO",
+        "WYSYP"
+      ],
+      "per_class": {
+        "BRAK": {
+          "precision": 0.2857,
+          "recall": 0.1333,
+          "f1_score": 0.1818,
+          "support": 15
+        },
+        "SREDNIO": {
+          "precision": 0.4167,
+          "recall": 0.0877,
+          "f1_score": 0.1449,
+          "support": 57
+        },
+        "WYSYP": {
+          "precision": 0.4722,
+          "recall": 0.9273,
+          "f1_score": 0.6258,
+          "support": 55
+        }
+      }
+    }
+  },
+  "leave_2025_out_full_year_benchmark": {
+    "train_years": [
+      "2022",
+      "2023",
+      "2024"
+    ],
+    "train_observations": 2910,
+    "test_year": "2025",
+    "test_observations": 775,
+    "regression_metrics_full_year_2025": {
+      "sample_count": 775,
+      "mae_pcs_per_h": 12.196,
+      "rmse_pcs_per_h": 17.184,
+      "pearson_r": 0.3782,
+      "spearman_rho": 0.4908,
+      "r2_score": 0.0262,
+      "r2_interpretable": true
+    },
+    "species_occurrence_metrics_2025": {
+      "podgrzybek_brunatny": {
+        "roc_auc": 0.7368,
+        "brier_score": 0.2048,
+        "test_positive_count": 393
+      },
+      "borowik_szlachetny": {
+        "roc_auc": 0.6831,
+        "brier_score": 0.2427,
+        "test_positive_count": 309
+      },
+      "kurka": {
+        "roc_auc": 0.6479,
+        "brier_score": 0.1211,
+        "test_positive_count": 96
+      },
+      "maslak_zwyczajny": {
+        "roc_auc": 0.6255,
+        "brier_score": 0.1895,
+        "test_positive_count": 167
+      },
+      "kania": {
+        "roc_auc": 0.6829,
+        "brier_score": 0.1214,
+        "test_positive_count": 96
+      }
+    }
+  },
+  "sanity_and_monotonicity_checks": {
+    "autumn_dry_scenario_pcs_per_h": 1.38,
+    "autumn_wet_scenario_pcs_per_h": 21.31,
+    "winter_frost_scenario_pcs_per_h": 0.22,
+    "monotonic_wet_ge_dry": true
+  }
+}

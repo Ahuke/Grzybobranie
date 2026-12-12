@@ -1,6 +1,6 @@
 {
   "task_id": "GRZ-19",
-  "generated_at_utc": "2026-12-04T17:03:09Z",
+  "generated_at_utc": "2026-12-12T12:04:58Z",
   "target_hosting": "Streamlit Community Cloud (share.streamlit.io)",
   "entrypoint": "app.py",
   "recommended_python_version": "3.12",
@@ -9,28 +9,28 @@
     "all_present": true,
     "missing_files": [],
     "checked_count": 21,
-    "total_size_mb": 3.606,
+    "total_size_mb": 3.595,
     "artifacts": [
       {
         "path": "app.py",
         "category": "entrypoint",
         "description": "Główny plik wejściowy aplikacji Streamlit",
         "exists": true,
-        "size_kb": 91.2
+        "size_kb": 79.68
       },
       {
         "path": "requirements.txt",
         "category": "dependencies",
         "description": "Specyfikacja zależności Pythona na hosting",
         "exists": true,
-        "size_kb": 0.79
+        "size_kb": 0.78
       },
       {
         "path": ".streamlit/config.toml",
         "category": "config",
         "description": "Konfiguracja motywu i serwera Streamlit",
         "exists": true,
-        "size_kb": 0.24
+        "size_kb": 0.23
       },
       {
         "path": ".streamlit/secrets.toml.example",

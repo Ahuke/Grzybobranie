@@ -235,9 +235,11 @@ Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/prediction_
 - **Weryfikacja E2E przepływu użytkownika (`[GRZ-23]`):** przetestowano `10/10` scenariuszy użytkownika (`S01–S10`) lokalnie oraz w środowisku produkcyjnym (`scripts/verify_user_flow_grz23.py`, [`docs/e2e_user_flow_verification.md`](docs/e2e_user_flow_verification.md), `data/processed/e2e_scenarios_report.json`), dodano obsługę pustego filtra przestrzennego, automatyczne przełączenie na tryb predykcji na żywo przy braku `predictions.csv` oraz wbudowany w interfejs 4-krokowy przewodnik demonstracji (`24/24` testy jednostkowe zakończone powodzeniem).
 
 ![Widok trybu Archiwum zbiorów (szczyt jesieni 2025) z kartogramem powiatów i warstwą punktową raportów](docs/figures/ui_03_v2_archive_reports_map.png)
+
 _Rys. 4. Tryb eksploracji archiwalnych obserwacji terenowych (`Archiwum zbiorów`, okno `2025-10-01` – `2025-10-15`): panel metryk zbiorczych oraz mapa kartogramowa powiatów połączona z warstwą punktową zweryfikowanych raportów (`grzyby.pl`)._
 
-![Panel boczny z ustawieniami zaawansowanymi silnika predykcji i warstw GIS](docs/figures/ui_04_v2_sidebar_settings.png)
+<img src="docs/figures/ui_04_v2_sidebar_settings.png" alt="Panel boczny z ustawieniami zaawansowanymi silnika predykcji i warstw GIS" width="300" />
+
 _Rys. 5. Panel boczny (`Ustawienia zaawansowane`) umożliwiający wybór silnika predykcji (`Model ML v2.0`), skali barwnej mapy, przełączenie bezpiecznika zimowo-mrozowego oraz wyświetlenie próbki taksacyjnej wydzieleń BDL (`N = 105`)._
 
 ### Funkcjonalności domknięte w ramach zamknięcia projektu (`[GRZ-24]`):
@@ -279,9 +281,11 @@ Po zamknięciu zakresu MVP (`v1`) system rozszerzono na gałęzi `main` do wersj
 | **Interfejs (`UI/UX`)** | Rozbudowany dashboard akademicki | Układ `1 → 2 → 3`: lokalizacja → oś `+7 dni` → 3 karty odpowiedzi (*Werdykt*, *Najlepszy las + weekend*, *5 gatunków*) → mapa lasów |
 
 ![Ekran główny wersji v2 z osią 8-dniowej prognozy na żywo oraz trzema kartami odpowiedzi](docs/figures/ui_01_v2_main_forecast.png)
+
 _Rys. 6. Główny widok aplikacji produkcyjnej `v2` (`app.py`, zapytanie dla Bolesławca w promieniu `60 km`): pasek lokalizacji, 8-dniowa oś symulacji `Dziś .. +7 dni` zasilana na żywo z Open-Meteo oraz karty werdyktu poza sezonem (`0,0 szt./h`), rekomendacji leśnictwa z odnośnikiem do Google Maps i szans dla 5 gatunków._
 
 ![Mapa 638 kompleksów leśnych BDL wraz z listą rekomendowanych lasów i zastrzeżeniem ewaluacyjnym](docs/figures/ui_02_v2_forest_grid_map.png)
+
 _Rys. 7. Rozdzielczość przestrzenna wersji `v2`: mapa 638 wyodrębnionych poligonów kompleksów leśnych BDL (z wyłączeniem obszarów zurbanizowanych i rolnych), lista rankingowa Top-6 lasów w promieniu `60 km` z nawigacją oraz stopka informująca o granicach zaufania modelu (`[GRZ-17]`)._
 
 ### 10.1. Wielosezonowy zbiór `2022–2025` i model monotoniczny `hgb_multiseason_v2.1`

@@ -47,7 +47,7 @@ Owocnikowanie grzybów kapeluszowych jest procesem biologicznym uwarunkowanym hi
 
 ### 2.2. Formalna definicja zadania predykcyjnego
 
-Na podstawie audytu danych (`[GRZ-06]`, [`docs/data_audit.md`](data_audit.md)) dla pojedynczej pary _(jednostka przestrzenna `region_id`, data docelowa `target_date`)_ zdefiniowano dwupostaciowy cel predykcji:
+Na podstawie audytu danych (`[GRZ-06]`, [`docs/data_audit.md`](docs/data_audit.md)) dla pojedynczej pary _(jednostka przestrzenna `region_id`, data docelowa `target_date`)_ zdefiniowano dwupostaciowy cel predykcji:
 
 1. **Zadanie regresji (główne):** estymacja ciągłej wydajności zbioru **`yield_pcs_per_h`** wyrażonej w **`[szt./h]`** na jednego zbieracza (wartość $\ge 0{,}0$).
 2. **Zadanie klasyfikacji 3-klasowej (pomocnicze dla prezentacji kartograficznej):** przypisanie dyskretnej kategorii obfitości **`abundance_class`**:
@@ -85,7 +85,7 @@ Na portalu `grzyby.pl` część zgłoszeń wskazuje konkretną miejscowość (`4
 
 ### 4.2. Cechy _Point-in-Time_ i wejście do prognoz (`[GRZ-10]`, `[GRZ-15]`)
 
-W module `src/features.py` zbudowano tabelę analityczną [`data/processed/features.parquet`](../data/processed/features.parquet) (`513` wierszy $\times$ `70` atrybutów) przy ścisłej separacji czasowej:
+W module `src/features.py` zbudowano tabelę analityczną [`data/processed/features.parquet`](data/processed/features.parquet) (`513` wierszy $\times$ `70` atrybutów) przy ścisłej separacji czasowej:
 
 - `observation_date` / `target_date` ($t$) – data grzybobrania / dzień prognozowany,
 - `issued_at` ($t_0 = t - H$) – data wystawienia prognozy,
@@ -103,18 +103,18 @@ W ramach zadania `[GRZ-15]` (`src/inference_features.py`, `scripts/build_predict
 
 ## 5. Eksploracyjna analiza danych (EDA) i efekt opóźnienia opad–zbiory
 
-Analizę eksploracyjną przeprowadzono w skrypcie `scripts/run_eda_and_lag_analysis.py` oraz notatniku `notebooks/01_eda_lag_effect.ipynb` na zwalidowanej próbie **`n = 513` obserwacji** (`[GRZ-11]`, [`docs/eda_and_lag_analysis.md`](eda_and_lag_analysis.md)).
+Analizę eksploracyjną przeprowadzono w skrypcie `scripts/run_eda_and_lag_analysis.py` oraz notatniku `notebooks/01_eda_lag_effect.ipynb` na zwalidowanej próbie **`n = 513` obserwacji** (`[GRZ-11]`, [`docs/eda_and_lag_analysis.md`](docs/eda_and_lag_analysis.md)).
 
 ### 5.1. Rozkład wydajności zbioru i koncentracja przestrzenna
 
-![Rozkład wydajności grzybobrania oraz koncentracja przestrzenna raportów (n = 513)](figures/eda_01_yield_and_reports_distribution.png)
+![Rozkład wydajności grzybobrania oraz koncentracja przestrzenna raportów (n = 513)](docs/figures/eda_01_yield_and_reports_distribution.png)
 _Rys. 1. Rozkład zmiennej docelowej `yield_pcs_per_h` oraz rozkład przestrzenny `n = 513` zwalidowanych raportów w 28 aktywnych powiatach woj. dolnośląskiego (współczynnik koncentracji Giniego = `0,5443` dla 30 powiatów; `0217` strzeliński i `0262` m. Legnica bez raportów)._
 
 Średnia wydajność w próbie `n = 513` wynosi **`18,59 szt./h`** ($\text{SD} = 18{,}00$), mediana **`15,0 szt./h`** ($\text{IQR} = [5{,}0;\; 30{,}0]\text{ szt./h}$, zakres `0,0–120,0 szt./h`, skośność `1,869`). Najwyższą gęstość przestrzenną zgłoszeń odnotowano w dużych kompleksach leśnych: w powiecie bolesławieckim `0201` (`101` raportów, `19,69%`), oleśnickim `0214` (`59`) i milickim `0213` (`58`). Należy zaznaczyć, że zarówno wartość współczynnika Giniego (`0,5443`), jak i obserwowane korelacje na poziomie powiatowym są wrażliwe na przyjęty podział terytorialny (problem modyfikowalnych jednostek przestrzennych, *MAUP — Modifiable Areal Unit Problem*).
 
 ### 5.2. Oddzielenie obfitości raportów od obfitości grzybów
 
-![Sezonowość tygodniowa oraz porównanie dni roboczych i weekendów (n = 513 raportów, N = 63 dni)](figures/eda_02_seasonality_and_volume_vs_yield.png)
+![Sezonowość tygodniowa oraz porównanie dni roboczych i weekendów (n = 513 raportów, N = 63 dni)](docs/figures/eda_02_seasonality_and_volume_vs_yield.png)
 _Rys. 2. Porównanie dziennej liczby zgłoszeń oraz wydajności zbioru (`yield_pcs_per_h`) w dni robocze (`N = 45` dni, `n = 251` raportów) i weekendy (`N = 18` dni, `n = 262` raporty)._
 
 W analizie danych obywatelskich potwierdzono empirycznie kluczowe rozróżnienie:
@@ -124,7 +124,7 @@ W analizie danych obywatelskich potwierdzono empirycznie kluczowe rozróżnienie
 
 ### 5.3. Efekt opóźnienia opadów (_Lag Effect_ 1–21 dni)
 
-![Porównanie okien opadów i dni deszczowych przed zbiorem (n = 513)](figures/eda_03_precipitation_lag_comparison.png)
+![Porównanie okien opadów i dni deszczowych przed zbiorem (n = 513)](docs/figures/eda_03_precipitation_lag_comparison.png)
 _Rys. 3. Związek okien opadów oraz liczby dni z opadem ($\ge 1\text{ mm/dobę}$) z wydajnością i klasami obfitości zbioru (`BRAK`: $n=112$, `SREDNIO`: $n=239$, `WYSYP`: $n=162$) dla próby `n = 513`._
 
 Zestawienie wybranych korelacji z wydajnością `yield_pcs_per_h` (`n = 513`, dla `pine_share_pct` `n = 433`):
@@ -147,7 +147,7 @@ Zestawienie wybranych korelacji z wydajnością `yield_pcs_per_h` (`n = 513`, dl
 
 ## 6. Protokół ewaluacji, podział czasowy i modele odniesienia
 
-Aby wyeliminować przeciek informacji z przyszłości oraz rozdzielanie raportów z tych samych dni wyjazdowych pomiędzy podzbiory, w `[GRZ-13]` (`src/evaluation.py`, `src/baseline.py`, [`docs/evaluation_protocol.md`](evaluation_protocol.md)) ustanowiono deterministyczny **podział czasowy poza oknem treningowym (*Temporal Split*)** dla `513` zweryfikowanych obserwacji:
+Aby wyeliminować przeciek informacji z przyszłości oraz rozdzielanie raportów z tych samych dni wyjazdowych pomiędzy podzbiory, w `[GRZ-13]` (`src/evaluation.py`, `src/baseline.py`, [`docs/evaluation_protocol.md`](docs/evaluation_protocol.md)) ustanowiono deterministyczny **podział czasowy poza oknem treningowym (*Temporal Split*)** dla `513` zweryfikowanych obserwacji:
 
 | Podzbiór | Zakres dat | Liczba raportów | Udział | Pokryte powiaty | Średnia / Mediana `yield_pcs_per_h` | Rozkład `BRAK / SREDNIO / WYSYP` |
 |---|---|---:|---:|---:|---:|---|
@@ -201,7 +201,7 @@ W module `src/model_pipeline.py` (skrypt `scripts/train_model.py`) wytrenowano i
 
 ### 7.3. Analiza błędów w przekroju horyzontów, klas i regionów (`[GRZ-17]`)
 
-Szczegółowa ewaluacja zapisana w [`docs/model_evaluation_and_errors.md`](model_evaluation_and_errors.md) i [`data/processed/heldout_error_analysis.json`](../data/processed/heldout_error_analysis.json) wyznaczyła granice zaufania do estymatora:
+Szczegółowa ewaluacja zapisana w [`docs/model_evaluation_and_errors.md`](docs/model_evaluation_and_errors.md) i [`data/processed/heldout_error_analysis.json`](data/processed/heldout_error_analysis.json) wyznaczyła granice zaufania do estymatora:
 
 1. **Degradacja jakości predykcji wraz z horyzontem ($H = 1, 2, 3$ dni, wejście *Point-in-Time* z `[GRZ-15]`):**
    - **`H = 1` dzień:** MAE = **`14,669`**, Spearman = **`+0,3662`**, Macro-F1 = **`0,4518`** (przewyższa wszystkie modele odniesienia).
@@ -228,15 +228,21 @@ Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/prediction_
 - **Mapa prognoz ML i integracja potoku przetwarzania (`[GRZ-16]`):** zintegrowano generator wejścia *Point-in-Time* (`[GRZ-15]`) z zserializowanymi potokami `.joblib` (`[GRZ-14]`). Aplikacja obsługuje **`4 500` prekomputowanych prognoz** (`data/processed/predictions.csv`, `2025-10-13` – `2025-11-06`, `H = 1`) oraz przeliczanie w czasie rzeczywistym dla horyzontów `H = 1..3` dni.
 - **Ścisłe rozdzielenie źródeł i skala `szt./h`:** wyraźne rozróżnienie etykiet `[WYNIK ML]`, `[WYNIK REGUŁOWY]`, `[OBSERWACJE TERENOWE]` i `[DANE DEMONSTRACYJNE (MOCK)]`; obszary o niepełnej historii otrzymują status `NIEDOSTEPNY` (`NULL`) zamiast arbitralnej wartości liczbowej.
 - **Tryb rzeczywistych obserwacji (`N = 513`, `is_demo = False`, `[GRZ-12]`):** mapa 30 powiatów z wizualizacją kartogramową wydajności lub pokrycia raportami, obsługą `BRAK DANYCH` (`0217`, `0262`), warstwą punktową obejmującą wyłącznie `479` precyzyjnych lokalizacji (`point_precise`) oraz weryfikacją 1:1 z rekordami źródłowymi.
-- **Uczciwa komunikacja ograniczeń i panel jakości danych (`[GRZ-17]`, `[GRZ-18]`):** panel [`docs/result_and_data_quality_panel.md`](result_and_data_quality_panel.md) wyjaśnia znaczenie barwy poligonu, daty danych i prognozy, pokrycie wybranego powiatu raportami, spadek jakości klasyfikatora poniżej modelu odniesienia dla `H = 2–3` dni, nieskalibrowany charakter wskaźnika kompletności danych (przemianowanego w interfejsie z dawnego pola `Pewność` na heurystykę kompletności bez deklaracji lokalnej pewności statystycznej) oraz obsługę niewspieranego gatunku.
-- **Ranking obszarów w zadanym promieniu (`[GRZ-21]`):** moduł `src/ranking.py` ([`docs/area_ranking.md`](area_ranking.md)) szereguje powiaty według odległości sferycznej (ortodromicznej) wyznaczonej wzorem *haversine* na sferycznym przybliżeniu układu `EPSG:4326` od punktu odniesienia do centroidu powiatu (z jawnym zastrzeżeniem braku wyznaczania tras drogowych), nadając obszarom pozbawionym pokrycia danych (`NIEDOSTEPNY`) najniższy priorytet sortowania i umieszczając je na końcu listy rankingowej.
-- **Bezpieczne odświeżanie danych i oznaczanie wyników archiwalnych (`[GRZ-20]`):** moduł `src/refresh_pipeline.py` ([`docs/refresh_procedure.md`](refresh_procedure.md)) realizuje atomowy zapis przez plik tymczasowy (ochrona przed nadpisaniem przy błędzie pobierania), generuje manifest `data/processed/refresh_manifest.json` oraz wyświetla jawny baner ostrzegawczy `STALE_ARCHIVE` w `app.py` dla wyników z archiwum sezonu 2025.
-- **Wdrożenie w środowisku chmurowym i procedura awaryjna (`[GRZ-19]`):** aplikacja została wdrożona i zweryfikowana po restarcie kontenera na Streamlit Community Cloud pod publicznym adresem **`https://grzybobranie.streamlit.app/`** (Python `3.12`, konfiguracja `.streamlit/config.toml`, `src/deployment_check.py`, [`docs/deployment_and_runbook.md`](deployment_and_runbook.md) oraz skrypt lokalnego uruchomienia awaryjnego `scripts/run_local_presentation.ps1`).
-- **Weryfikacja E2E przepływu użytkownika (`[GRZ-23]`):** przetestowano `10/10` scenariuszy użytkownika (`S01–S10`) lokalnie oraz w środowisku produkcyjnym (`scripts/verify_user_flow_grz23.py`, [`docs/e2e_user_flow_verification.md`](e2e_user_flow_verification.md), `data/processed/e2e_scenarios_report.json`), dodano obsługę pustego filtra przestrzennego, automatyczne przełączenie na tryb predykcji na żywo przy braku `predictions.csv` oraz wbudowany w interfejs 4-krokowy przewodnik demonstracji (`24/24` testy jednostkowe zakończone powodzeniem).
+- **Uczciwa komunikacja ograniczeń i panel jakości danych (`[GRZ-17]`, `[GRZ-18]`):** panel [`docs/result_and_data_quality_panel.md`](docs/result_and_data_quality_panel.md) wyjaśnia znaczenie barwy poligonu, daty danych i prognozy, pokrycie wybranego powiatu raportami, spadek jakości klasyfikatora poniżej modelu odniesienia dla `H = 2–3` dni, nieskalibrowany charakter wskaźnika kompletności danych (przemianowanego w interfejsie z dawnego pola `Pewność` na heurystykę kompletności bez deklaracji lokalnej pewności statystycznej) oraz obsługę niewspieranego gatunku.
+- **Ranking obszarów w zadanym promieniu (`[GRZ-21]`):** moduł `src/ranking.py` ([`docs/area_ranking.md`](docs/area_ranking.md)) szereguje powiaty według odległości sferycznej (ortodromicznej) wyznaczonej wzorem *haversine* na sferycznym przybliżeniu układu `EPSG:4326` od punktu odniesienia do centroidu powiatu (z jawnym zastrzeżeniem braku wyznaczania tras drogowych), nadając obszarom pozbawionym pokrycia danych (`NIEDOSTEPNY`) najniższy priorytet sortowania i umieszczając je na końcu listy rankingowej.
+- **Bezpieczne odświeżanie danych i oznaczanie wyników archiwalnych (`[GRZ-20]`):** moduł `src/refresh_pipeline.py` ([`docs/refresh_procedure.md`](docs/refresh_procedure.md)) realizuje atomowy zapis przez plik tymczasowy (ochrona przed nadpisaniem przy błędzie pobierania), generuje manifest `data/processed/refresh_manifest.json` oraz wyświetla jawny baner ostrzegawczy `STALE_ARCHIVE` w `app.py` dla wyników z archiwum sezonu 2025.
+- **Wdrożenie w środowisku chmurowym i procedura awaryjna (`[GRZ-19]`):** aplikacja została wdrożona i zweryfikowana po restarcie kontenera na Streamlit Community Cloud pod publicznym adresem **`https://grzybobranie.streamlit.app/`** (Python `3.12`, konfiguracja `.streamlit/config.toml`, `src/deployment_check.py`, [`docs/deployment_and_runbook.md`](docs/deployment_and_runbook.md) oraz skrypt lokalnego uruchomienia awaryjnego `scripts/run_local_presentation.ps1`).
+- **Weryfikacja E2E przepływu użytkownika (`[GRZ-23]`):** przetestowano `10/10` scenariuszy użytkownika (`S01–S10`) lokalnie oraz w środowisku produkcyjnym (`scripts/verify_user_flow_grz23.py`, [`docs/e2e_user_flow_verification.md`](docs/e2e_user_flow_verification.md), `data/processed/e2e_scenarios_report.json`), dodano obsługę pustego filtra przestrzennego, automatyczne przełączenie na tryb predykcji na żywo przy braku `predictions.csv` oraz wbudowany w interfejs 4-krokowy przewodnik demonstracji (`24/24` testy jednostkowe zakończone powodzeniem).
+
+![Widok trybu Archiwum zbiorów (szczyt jesieni 2025) z kartogramem powiatów i warstwą punktową raportów](docs/figures/ui_03_v2_archive_reports_map.png)
+_Rys. 4. Tryb eksploracji archiwalnych obserwacji terenowych (`Archiwum zbiorów`, okno `2025-10-01` – `2025-10-15`): panel metryk zbiorczych oraz mapa kartogramowa powiatów połączona z warstwą punktową zweryfikowanych raportów (`grzyby.pl`)._
+
+![Panel boczny z ustawieniami zaawansowanymi silnika predykcji i warstw GIS](docs/figures/ui_04_v2_sidebar_settings.png)
+_Rys. 5. Panel boczny (`Ustawienia zaawansowane`) umożliwiający wybór silnika predykcji (`Model ML v2.0`), skali barwnej mapy, przełączenie bezpiecznika zimowo-mrozowego oraz wyświetlenie próbki taksacyjnej wydzieleń BDL (`N = 105`)._
 
 ### Funkcjonalności domknięte w ramach zamknięcia projektu (`[GRZ-24]`):
 
-- `[x]` Zweryfikowano odtwarzalność potoku przetwarzania, uzupełniono `README.md` (w tym ograniczenia udostępniania `data/raw/` oraz `.env`) oraz przygotowano wspólny scenariusz demonstracji [`docs/demo_presentation_scenario.md`](demo_presentation_scenario.md) i lokalne skrypty awaryjne (`scripts/run_local_presentation.ps1`, `scripts/run_local_presentation.sh`).
+- `[x]` Zweryfikowano odtwarzalność potoku przetwarzania, uzupełniono `README.md` (w tym ograniczenia udostępniania `data/raw/` oraz `.env`) oraz przygotowano wspólny scenariusz demonstracji [`docs/demo_presentation_scenario.md`](docs/demo_presentation_scenario.md) i lokalne skrypty awaryjne (`scripts/run_local_presentation.ps1`, `scripts/run_local_presentation.sh`).
 
 ---
 
@@ -271,6 +277,12 @@ Po zamknięciu zakresu MVP (`v1`) system rozszerzono na gałęzi `main` do wersj
 | **Rozdzielczość przestrzenna mapy** | 30 rozległych poligonów powiatów | **638 poligonów kompleksów leśnych BDL** (`src/forest_grid_service.py`) wyodrębnionych z wyłączeniem obszarów zurbanizowanych i rolnych (operacja maskowania / różnicy przestrzennej) + pinezka Google Maps |
 | **Rekomendacja gatunków** | Ręczny mnożnik siedliskowy wagi powiatu | **5 osobnych klasyfikatorów ML gatunków** (`models/species_pipeline_v2.joblib`) z fenologią, wysokością n.p.m. i składem BDL |
 | **Interfejs (`UI/UX`)** | Rozbudowany dashboard akademicki | Układ `1 → 2 → 3`: lokalizacja → oś `+7 dni` → 3 karty odpowiedzi (*Werdykt*, *Najlepszy las + weekend*, *5 gatunków*) → mapa lasów |
+
+![Ekran główny wersji v2 z osią 8-dniowej prognozy na żywo oraz trzema kartami odpowiedzi](docs/figures/ui_01_v2_main_forecast.png)
+_Rys. 6. Główny widok aplikacji produkcyjnej `v2` (`app.py`, zapytanie dla Bolesławca w promieniu `60 km`): pasek lokalizacji, 8-dniowa oś symulacji `Dziś .. +7 dni` zasilana na żywo z Open-Meteo oraz karty werdyktu poza sezonem (`0,0 szt./h`), rekomendacji leśnictwa z odnośnikiem do Google Maps i szans dla 5 gatunków._
+
+![Mapa 638 kompleksów leśnych BDL wraz z listą rekomendowanych lasów i zastrzeżeniem ewaluacyjnym](docs/figures/ui_02_v2_forest_grid_map.png)
+_Rys. 7. Rozdzielczość przestrzenna wersji `v2`: mapa 638 wyodrębnionych poligonów kompleksów leśnych BDL (z wyłączeniem obszarów zurbanizowanych i rolnych), lista rankingowa Top-6 lasów w promieniu `60 km` z nawigacją oraz stopka informująca o granicach zaufania modelu (`[GRZ-17]`)._
 
 ### 10.1. Wielosezonowy zbiór `2022–2025` i model monotoniczny `hgb_multiseason_v2.1`
 - **Rozszerzone dane treningowe (`scripts/fetch_grzyby_multiseason.py`, `scripts/align_multiseason_weather.py`):** zgromadzono **`3 523` unikalne obserwacje** z lat `2022–2025` (`3 900` rekordów treningowych wraz z `54` syntetycznymi obserwacjami brzegowymi reprezentującymi okresy suszy oraz spoczynku zimowego; wagi czasowe sezonów: `2022: 0.5`, `2023: 0.95`, `2024: 0.85`, `2025: 1.8`). Indeksowanie przestrzenne oparte na strukturze *R-tree* przyspiesza zapytania promieniowe po `638` poligonach kompleksów leśnych.

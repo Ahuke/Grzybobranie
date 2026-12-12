@@ -1,6 +1,6 @@
 # Wspólny scenariusz wystąpienia i demonstracji (`[GRZ-24]`)
 
-> **Forma zaliczenia:** Pokaz działającej aplikacji na żywo (`https://grzybobranie.streamlit.app/`, wersja **v2**) + omówienie wyników na podstawie sprawozdania projektowego (`docs/sprawozdanie_projektowe.md`).  
+> **Forma zaliczenia:** Pokaz działającej aplikacji na żywo (`https://grzybobranie.streamlit.app/`, wersja **v2**) + omówienie wyników na podstawie sprawozdania projektowego (`sprawozdanie_projektowe.md`).  
 > **Zespół:** **Tomasz Broda (`T7hom`)** oraz **Dawid Leśniak (`Ahuke`)**  
 > **Czas wystąpienia:** ~10–12 minut (część badawczo-danowa + część modelowo-aplikacyjna + pytania)
 

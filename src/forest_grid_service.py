@@ -3,15 +3,17 @@ Serwis predykcji na poziomie pojedynczych kompleksów leśnych (Leśnictwa BDL P
 całkowicie wykluczający miasta, wsie i grunty rolne (`data/processed/forest_units_ds.*`).
 
 Kluczowe mechanizmy:
-1. Wczytanie fizycznych jednostek leśnych (`forest_units_ds.parquet` i `.geojson`) przyciętych
+1. Wczytanie 638 fizycznych jednostek leśnych (`forest_units_ds.parquet` i `.geojson`) przyciętych
    do rzeczywistej maski zalesienia BDL.
-2. Przestrzenna interpolacja pogody IDW (Inverse Distance Weighting z 3 najbliższych oczek
-   pogodowych) + korekta mikroklimatyczna gradientem wysokościowym (`-0.55°C / 100 m` różnicy
-   wysokości n.p.m. względem oczka siatki pogodowej), dzięki czemu lasy dolinowe i górskie regle
-   w tym samym powiecie otrzymują zróżnicowane warunki termiczno-wilgotnościowe.
-3. Wektorowy scoring wszystkich kompleksów leśnych przestrojonym `Model v2.0` (`hgb_monotonic_v2.0`)
-   z fenologią gatunków, zwracający ranking konkretnych lasów wokół lokalizacji użytkownika
-   (wraz z linkiem do pinezki Google Maps wewnątrz lasu) oraz warstwę GeoJSON pod heatmapę leśną.
+2. Przestrzenna interpolacja pogody IDW (Inverse Distance Weighting z 3 najbliższych punktów
+   pogodowych) + korekta mikroklimatyczna gradientem wysokościowym (`-0.55°C / 100 m` w powietrzu,
+   `-0.42°C / 100 m` w glebie, `+2.5% / 100 m` opadu orograficznego), dzięki czemu lasy dolinowe
+   i górskie regle w tym samym powiecie otrzymują zróżnicowane warunki termiczno-wilgotnościowe.
+3. Skala zwartości kompleksu leśnego spójna 1:1 z treningiem wielosezonowym `align_multiseason_weather.py`
+   (`0.55 * lesistość_krajobrazowa_powiatu + 0.45 * skala_wielkości_kompleksu`), różnicująca wielkie
+   puszcze od małych zagajników podmiejskich.
+4. Wektorowy scoring wszystkich kompleksów leśnych przestrojonym `Model v2.0` (`hgb_multiseason_v2.1`)
+   wraz z empirycznymi klasyfikatorami 5 gatunków (`species_pipeline_v2`).
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from src.config import ABUNDANCE_CLASSES, PROCESSED_DIR, SPECIES_LABELS
+from src.config import PROCESSED_DIR, SPECIES_LABELS
 from src.evaluation import classify_abundance
 from src.geo_utils import haversine_km, yield_pcs_per_h_to_rgba
 from src.live_weather import MODELED_SPECIFIC_SPECIES, compute_seasonal_thermal_guardrail
@@ -68,8 +70,8 @@ def score_forest_units_for_forecast(
 ) -> dict[str, Any]:
     """
     Oblicza prognozę `Model v2.0` dla konkretnych jednostek leśnych BDL (bez miast i pól):
-    - interpoluje cechy pogodowo-glebowe z 3 najbliższych punktów siatki pogodowej (IDW),
-    - uwzględnia wysokość n.p.m. konkretnego lasu (gradient `-0.55°C / 100 m` oraz korektę przymrozków),
+    - interpoluje pełny zestaw cech pogodowo-glebowych z 3 najbliższych punktów siatki pogodowej (IDW),
+    - uwzględnia wysokość n.p.m. konkretnego lasu oraz wielkość kompleksu leśnego (`forest_area_km2`),
     - zwraca ranking najlepszych lasów w promieniu `radius_km` oraz słownik pod warstwę leśną PyDeck.
     """
     units_df = load_forest_units_table()
@@ -86,29 +88,53 @@ def score_forest_units_for_forecast(
     target_date = str(county_forecast_result["target_date"])
     county_recs_by_id = county_forecast_result.get("records_by_area") or {}
 
-    # Przygotuj punkty źródłowe pogody z dostępnych powiatów
     weather_sources: list[dict[str, Any]] = []
+    county_fc_by_id: dict[str, float] = {}
     for aid, crec in county_recs_by_id.items():
+        aid_norm = str(aid).strip().zfill(4)
+        if crec.get("forest_cover_pct") is not None and not pd.isna(crec.get("forest_cover_pct")):
+            county_fc_by_id[aid_norm] = float(crec["forest_cover_pct"])
         if not crec.get("is_available"):
             continue
-        ameta = (areas_by_id or {}).get(aid, {})
+        ameta = (areas_by_id or {}).get(aid_norm, (areas_by_id or {}).get(aid, {}))
         clat = ameta.get("centroid_lat")
         clon = ameta.get("centroid_lon")
         if clat is None or clon is None:
             continue
+
+        p7_v = float(crec.get("precip_lag_7d_mm") or 0.0)
+        p14_v = float(crec.get("precip_lag_14d_mm") or 0.0)
+        p21_v = float(crec.get("precip_lag_21d_mm") or 0.0)
+        sm_v = float(crec.get("soil_moisture_0_7cm_m3m3") or 0.25)
+        sm14_v = float(crec.get("soil_moisture_mean_14d_m3m3") if crec.get("soil_moisture_mean_14d_m3m3") is not None else sm_v)
+        st_v = float(crec.get("soil_temperature_0_7cm_c") or 10.0)
+        st7_v = float(crec.get("soil_temp_mean_7d_c") if crec.get("soil_temp_mean_7d_c") is not None else st_v)
+        tm14_v = float(crec.get("temp_mean_14d_c") if crec.get("temp_mean_14d_c") is not None else st7_v)
+        rainy14_v = float(
+            crec.get("rainy_days_lag_14d_count")
+            if crec.get("rainy_days_lag_14d_count") is not None
+            else min(14.0, p14_v / 4.5)
+        )
+        tmin1_v = float(crec.get("temp_min_night_c") or 8.0)
+        tmin3_v = float(crec.get("temp_min_lag_3d_c") if crec.get("temp_min_lag_3d_c") is not None else tmin1_v)
+
         weather_sources.append(
             {
-                "area_id": aid,
+                "area_id": aid_norm,
                 "lat": float(clat),
                 "lon": float(clon),
                 "elev_m": float(crec.get("grid_elevation_m") or 220.0),
-                "precip_7d": float(crec.get("precip_lag_7d_mm") or 0.0),
-                "precip_14d": float(crec.get("precip_lag_14d_mm") or 0.0),
-                "precip_21d": float(crec.get("precip_lag_21d_mm") or 0.0),
-                "soil_m": float(crec.get("soil_moisture_0_7cm_m3m3") or 0.25),
-                "soil_t": float(crec.get("soil_temperature_0_7cm_c") or 10.0),
-                "tmin_1d": float(crec.get("temp_min_night_c") or 8.0),
-                "tmin_3d": float(crec.get("temp_min_lag_3d_c") if crec.get("temp_min_lag_3d_c") is not None else (crec.get("temp_min_night_c") or 8.0)),
+                "precip_7d": p7_v,
+                "precip_14d": p14_v,
+                "precip_21d": p21_v,
+                "rainy_14d": rainy14_v,
+                "soil_m": sm_v,
+                "soil_m14": sm14_v,
+                "soil_t": st_v,
+                "soil_t7": st7_v,
+                "tmean_14": tm14_v,
+                "tmin_1d": tmin1_v,
+                "tmin_3d": tmin3_v,
                 "frost_7d": float(crec.get("frost_nights_lag_7d_count") or 0.0),
             }
         )
@@ -129,15 +155,18 @@ def score_forest_units_for_forecast(
     src_p7 = np.array([s["precip_7d"] for s in weather_sources], dtype=float)
     src_p14 = np.array([s["precip_14d"] for s in weather_sources], dtype=float)
     src_p21 = np.array([s["precip_21d"] for s in weather_sources], dtype=float)
+    src_rainy14 = np.array([s["rainy_14d"] for s in weather_sources], dtype=float)
     src_sm = np.array([s["soil_m"] for s in weather_sources], dtype=float)
+    src_sm14 = np.array([s["soil_m14"] for s in weather_sources], dtype=float)
     src_st = np.array([s["soil_t"] for s in weather_sources], dtype=float)
+    src_st7 = np.array([s["soil_t7"] for s in weather_sources], dtype=float)
+    src_tm14 = np.array([s["tmean_14"] for s in weather_sources], dtype=float)
     src_tmin1 = np.array([s["tmin_1d"] for s in weather_sources], dtype=float)
     src_tmin3 = np.array([s["tmin_3d"] for s in weather_sources], dtype=float)
     src_frost = np.array([s["frost_7d"] for s in weather_sources], dtype=float)
 
     is_wknd = int(pd.Timestamp(target_date).day_of_week in (5, 6))
 
-    # Oblicz odległości od użytkownika do każdego kompleksu leśnego
     u_df = units_df.copy()
     dists_user = [
         haversine_km(origin_lat, origin_lon, float(la), float(lo))
@@ -161,7 +190,9 @@ def score_forest_units_for_forecast(
     f_lats = work_df["centroid_lat"].to_numpy(dtype=float)[:, None]
     f_lons = work_df["centroid_lon"].to_numpy(dtype=float)[:, None]
     cos_lat = np.cos(np.radians(51.0))
-    approx_d_km = np.sqrt(((f_lats - src_lats[None, :]) * 111.1) ** 2 + ((f_lons - src_lons[None, :]) * 111.1 * cos_lat) ** 2)
+    approx_d_km = np.sqrt(
+        ((f_lats - src_lats[None, :]) * 111.1) ** 2 + ((f_lons - src_lons[None, :]) * 111.1 * cos_lat) ** 2
+    )
 
     k_nn = min(3, len(weather_sources))
     nn_idx = np.argpartition(approx_d_km, kth=k_nn - 1, axis=1)[:, :k_nn]
@@ -176,25 +207,39 @@ def score_forest_units_for_forecast(
     f_elev = work_df["elevation_m"].to_numpy(dtype=float)
     delta_elev_100m = (f_elev - interp_elev) / 100.0
 
-    # Gradient termiczny -0.55°C / 100 m w powietrzu, -0.42°C / 100 m w płytkiej glebie + +3% opadu orograficznego / 100 m w górach
     orog_mult = np.clip(1.0 + np.maximum(0.0, delta_elev_100m) * 0.025, 1.0, 1.18)
     p7_vec = np.round(_idw(src_p7) * orog_mult, 1)
     p14_vec = np.round(_idw(src_p14) * orog_mult, 1)
     p21_vec = np.round(_idw(src_p21) * orog_mult, 1)
+    rainy14_vec = np.round(np.clip(_idw(src_rainy14), 0.0, 14.0), 1)
     sm_vec = np.round(np.clip(_idw(src_sm) + np.maximum(0.0, delta_elev_100m) * 0.004, 0.05, 0.48), 4)
+    sm14_vec = np.round(np.clip(_idw(src_sm14) + np.maximum(0.0, delta_elev_100m) * 0.004, 0.05, 0.48), 4)
     st_vec = np.round(_idw(src_st) - delta_elev_100m * 0.42, 2)
+    st7_vec = np.round(_idw(src_st7) - delta_elev_100m * 0.42, 2)
+    tm14_vec = np.round(_idw(src_tm14) - delta_elev_100m * 0.55, 1)
     tmin1_vec = np.round(_idw(src_tmin1) - delta_elev_100m * 0.55, 1)
     tmin3_vec = np.round(_idw(src_tmin3) - delta_elev_100m * 0.55, 1)
     extra_frost = np.where(tmin3_vec <= 0.0, np.maximum(0.0, delta_elev_100m * 0.35), 0.0)
     frost_vec = np.round(np.clip(_idw(src_frost) + extra_frost, 0.0, 7.0), 0)
 
+    # Efektywna zwartość leśna kompleksu [10..62%] zgodna 1:1 z treningiem w align_multiseason_weather.py
+    c_fc_vec = work_df["area_id"].astype(str).str.zfill(4).map(county_fc_by_id).fillna(28.0).to_numpy(dtype=float)
+    f_area_vec = work_df["forest_area_km2"].fillna(5.0).to_numpy(dtype=float)
+    local_complex_fc = np.clip(16.0 + 2.8 * f_area_vec, 16.0, 62.0)
+    eff_fc_vec = np.round(0.55 * c_fc_vec + 0.45 * local_complex_fc, 1)
+
     work_df = work_df.copy()
     work_df["target_date"] = target_date
+    work_df["forest_cover_pct"] = eff_fc_vec
     work_df["precip_lag_7d_mm"] = p7_vec
     work_df["precip_lag_14d_mm"] = p14_vec
     work_df["precip_lag_21d_mm"] = p21_vec
+    work_df["rainy_days_lag_14d_count"] = rainy14_vec
     work_df["soil_moisture_0_7cm_m3m3"] = sm_vec
+    work_df["soil_moisture_mean_14d_m3m3"] = sm14_vec
     work_df["soil_temperature_0_7cm_c"] = st_vec
+    work_df["soil_temp_mean_7d_c"] = st7_vec
+    work_df["temp_mean_14d_c"] = tm14_vec
     work_df["temp_min_night_c"] = tmin1_vec
     work_df["temp_min_lag_3d_c"] = tmin3_vec
     work_df["frost_nights_lag_7d_count"] = frost_vec
@@ -217,6 +262,7 @@ def score_forest_units_for_forecast(
         sc = scored_list[idx_pos]
         raw_y = float(sc["predicted_yield_pcs_per_h"])
         base_y = float(sc["base_predicted_yield_pcs_per_h"])
+        sp_probs_unit = sc.get("species_ml_probabilities") or {}
 
         guard = compute_seasonal_thermal_guardrail(
             target_date_str=target_date,
@@ -225,12 +271,10 @@ def score_forest_units_for_forecast(
             temp_min_lag_3d_c=float(u_row["temp_min_lag_3d_c"]),
             frost_nights_7d=int(u_row["frost_nights_lag_7d_count"]),
         )
-        # Model v2 częściowo już zawiera tłumienie mrozu, więc nakładamy łagodny bezpiecznik tylko poza sezonem
         eff_factor = min(1.0, max(guard["calendar_factor"], guard["factor"])) if apply_seasonal_guardrail else 1.0
         final_y = round(max(0.0, raw_y * eff_factor), 2)
         ab_cls = str(classify_abundance(final_y))
 
-        # Wyznacz Top 2 gatunki grzybów najlepiej pasujące do tego konkretnego lasu
         sp_ranking: list[tuple[float, str]] = []
         for sp_k in MODELED_SPECIFIC_SPECIES:
             m_sp, _ = compute_v2_species_multiplier(
@@ -245,6 +289,7 @@ def score_forest_units_for_forecast(
                 elevation_m=u_row["elevation_m"],
                 soil_temp_c=u_row["soil_temperature_0_7cm_c"],
                 precip_7d_mm=u_row["precip_lag_7d_mm"],
+                ml_species_prob=sp_probs_unit.get(sp_k),
             )
             sp_ranking.append((round(base_y * m_sp * eff_factor, 2), SPECIES_LABELS.get(sp_k, sp_k)))
         sp_ranking.sort(key=lambda x: x[0], reverse=True)

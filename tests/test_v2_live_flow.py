@@ -224,12 +224,19 @@ class TestV2LocationAndLiveForecastFlow(unittest.TestCase):
         from src.model_v2 import (
             MODEL_V2_META_PATH,
             MODEL_V2_REG_PATH,
+            MODEL_V2_SPECIES_PATH,
             compute_v2_species_multiplier,
+            load_v2_species_bundle,
         )
 
         self.assertTrue(MODEL_V2_REG_PATH.exists())
+        self.assertTrue(MODEL_V2_SPECIES_PATH.exists())
         self.assertTrue(MODEL_V2_META_PATH.exists())
         meta_v2 = json.loads(MODEL_V2_META_PATH.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(meta_v2.get("unique_real_train_observations_pre_cutoff", 0), 3000)
+        sp_bundle = load_v2_species_bundle()
+        self.assertIsNotNone(sp_bundle)
+        self.assertEqual(len(sp_bundle["models"]), 5)
         san = meta_v2["sanity_and_monotonicity_checks"]
         self.assertTrue(san["monotonic_wet_ge_dry"])
         self.assertGreater(san["autumn_wet_scenario_pcs_per_h"], san["autumn_dry_scenario_pcs_per_h"])

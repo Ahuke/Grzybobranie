@@ -1613,12 +1613,23 @@ def render_forecast_and_simulation_view(
                     f"Audyt 1:1 potwierdzony dla {ver_res['checked_counties_count']} powiatów z plikiem `models/rf_yield_pipeline.joblib`."
                 )
         meta_path = MODELS_DIR / "model_metadata.json"
+        meta_v2_path = MODELS_DIR / "model_v2_metadata.json"
         freshness_info = load_predictions_freshness_status()
         freshness_tag = freshness_info.get("freshness_status") or "STALE_ARCHIVE"
+        if meta_v2_path.exists():
+            meta_v2 = json.loads(meta_v2_path.read_text(encoding="utf-8"))
+            v2_oot = meta_v2.get("heldout_test_comparison_2025_10_13_to_11_02", {}).get("v2_regression_metrics", {})
+            l25_m = meta_v2.get("leave_2025_out_full_year_benchmark", {}).get("regression_metrics_full_year_2025", {})
+            st.caption(
+                f"Domyślny silnik v2: `{meta_v2.get('model_version')}` • Wielosezonowy trening `2022–2025` "
+                f"(unikalne raporty przed testem: N = {meta_v2.get('unique_real_train_observations_pre_cutoff', '—')} + 5 klasyfikatorów ML gatunków) • "
+                f"Test OoT `2025-10-13..11-02`: MAE = `{v2_oot.get('mae_pcs_per_h', '—')} szt./h`, RMSE = `{v2_oot.get('rmse_pcs_per_h', '—')}` • "
+                f"Całoroczny test Leave-2025-Out (N = 775): MAE = `{l25_m.get('mae_pcs_per_h', '—')} szt./h`, Spearman = `{l25_m.get('spearman_rho', '—')}`."
+            )
         if meta_path.exists():
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             st.caption(
-                f"Artefakt ML: `{meta['model_version']}` • Trening: `{meta['training_dates']['train_date_min']}..{meta['training_dates']['train_date_max']}` (N = 386) • "
+                f"Artefakt ML (baseline v1): `{meta['model_version']}` • Trening: `{meta['training_dates']['train_date_min']}..{meta['training_dates']['train_date_max']}` (N = 386) • "
                 f"Test OoT: `{meta['training_dates']['test_date_min']}..{meta['training_dates']['test_date_max']}` (N = 127) • "
                 f"Status archiwum CSV: `{freshness_tag}`. Uwaga: wynik i `confidence_score` są miarą heurystyczną i nie stanowią skalibrowanego prawdopodobieństwa zbioru."
             )
@@ -1864,6 +1875,51 @@ def render_archive_observations_for_location(
             }
         )
         st.dataframe(df_c, use_container_width=True, hide_index=True)
+
+    ms_arch_path = PROCESSED_DIR / "features_multiseason_v2.parquet"
+    if ms_arch_path.exists():
+        with st.expander(
+            f"📅 Wieloletnia historia zbiorów 2022–2025 w Twojej okolicy (pełny zbiór v2: N = 3685 raportów z GPS)",
+            expanded=True,
+        ):
+            ms_df = pd.read_parquet(ms_arch_path)
+            ms_dists = [
+                haversine_km(resolved_loc.lat, resolved_loc.lon, float(la), float(lo))
+                for la, lo in zip(ms_df["lat"], ms_df["lon"])
+            ]
+            ms_df = ms_df.assign(dist_km=ms_dists)
+            ms_near = ms_df[ms_df["dist_km"] <= float(radius_km)].copy()
+            if not ms_near.empty:
+                ms_near["Sezon"] = ms_near["harvest_date"].astype(str).str.slice(0, 4)
+                yr_summary = (
+                    ms_near.groupby("Sezon", as_index=False)
+                    .agg(
+                        Raporty=("report_id", "count"),
+                        Sredni_zbior=("yield_pcs_per_h", lambda s: round(float(s.mean()), 1)),
+                        Mediana=("yield_pcs_per_h", lambda s: round(float(s.median()), 1)),
+                        Borowik_pct=("has_borowik", lambda s: round(100.0 * float(s.mean()), 0)),
+                        Podgrzybek_pct=("has_podgrzybek", lambda s: round(100.0 * float(s.mean()), 0)),
+                        Kurka_pct=("has_kurka", lambda s: round(100.0 * float(s.mean()), 0)),
+                        Maslak_pct=("has_maslak", lambda s: round(100.0 * float(s.mean()), 0)),
+                    )
+                    .rename(
+                        columns={
+                            "Sredni_zbior": "Średnio [szt./h]",
+                            "Mediana": "Mediana [szt./h]",
+                            "Borowik_pct": "Borowik [% raportów]",
+                            "Podgrzybek_pct": "Podgrzybek [% raportów]",
+                            "Kurka_pct": "Kurka [% raportów]",
+                            "Maslak_pct": "Maślak [% raportów]",
+                        }
+                    )
+                )
+                st.caption(
+                    f"W promieniu **{radius_km} km** od **{resolved_loc.display_name}** zgromadzono "
+                    f"**{len(ms_near)}** raportów historycznych z lat `2022–2025` z dokładnymi współrzędnymi GPS."
+                )
+                st.dataframe(yr_summary, use_container_width=True, hide_index=True)
+            else:
+                st.info("Brak wieloletnich raportów w wybranym promieniu.")
 
     with st.expander(f"📄 Lista pojedynczych raportów z grzyby.pl w okolicy (N = {len(filtered_df)}) i weryfikacja 1:1", expanded=False):
         if not filtered_df.empty:

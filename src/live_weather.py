@@ -527,6 +527,7 @@ def run_live_or_custom_forecast(
     )
 
     v2_by_area: dict[str, dict[str, Any]] = {}
+    in_feats_by_area: dict[str, dict[str, Any]] = {}
     if is_v2_engine and MODEL_V2_REG_PATH.exists():
         from src.inference_features import build_prediction_inputs_batch
         from src.prediction_service import SUFFICIENT_HISTORY_STATUSES
@@ -542,7 +543,9 @@ def run_live_or_custom_forecast(
         if not suff_df.empty:
             v2_scores = score_dataframe_with_v2(suff_df, species_filter=species_filter)
             for (_, s_row), sc_item in zip(suff_df.iterrows(), v2_scores):
-                v2_by_area[str(s_row["area_id"]).strip().zfill(4)] = sc_item
+                s_aid = str(s_row["area_id"]).strip().zfill(4)
+                v2_by_area[s_aid] = sc_item
+                in_feats_by_area[s_aid] = s_row.to_dict()
 
     records: list[dict[str, Any]] = []
     records_by_area: dict[str, dict[str, Any]] = {}
@@ -550,11 +553,22 @@ def run_live_or_custom_forecast(
     for rec in pred_res["records"]:
         r = dict(rec)
         aid = r["area_id"]
+        if aid in in_feats_by_area:
+            f_in = in_feats_by_area[aid]
+            for extra_k in (
+                "soil_moisture_mean_14d_m3m3",
+                "soil_temp_mean_7d_c",
+                "temp_mean_14d_c",
+                "rainy_days_lag_14d_count",
+            ):
+                if f_in.get(extra_k) is not None and not pd.isna(f_in.get(extra_k)):
+                    r[extra_k] = float(f_in[extra_k])
         if is_v2_engine and aid in v2_by_area:
             v2_sc = v2_by_area[aid]
             r["predicted_yield_pcs_per_h"] = v2_sc["predicted_yield_pcs_per_h"]
             r["base_predicted_yield_pcs_per_h"] = v2_sc["base_predicted_yield_pcs_per_h"]
             r["species_habitat_multiplier"] = v2_sc["species_habitat_multiplier"]
+            r["species_ml_probabilities"] = v2_sc.get("species_ml_probabilities", {})
             r["abundance_class"] = v2_sc["abundance_class"]
             r["abundance_class_classifier"] = v2_sc["abundance_class_classifier"]
             r["habitat_match_note"] = v2_sc["habitat_match_note"]
@@ -615,6 +629,7 @@ def run_live_or_custom_forecast(
                 )
 
             # Oblicz wydajność dla wszystkich 5 gatunków w tym powiecie
+            sp_probs_area = r.get("species_ml_probabilities") or {}
             sp_map: dict[str, dict[str, Any]] = {}
             for sp_key in MODELED_SPECIFIC_SPECIES:
                 if is_v2_engine:
@@ -630,6 +645,7 @@ def run_live_or_custom_forecast(
                         elevation_m=r.get("grid_elevation_m"),
                         soil_temp_c=r.get("soil_temperature_0_7cm_c"),
                         precip_7d_mm=r.get("precip_lag_7d_mm"),
+                        ml_species_prob=sp_probs_area.get(sp_key),
                     )
                 else:
                     mult_sp, note_sp = compute_species_habitat_multiplier(
@@ -799,11 +815,21 @@ def build_7day_area_simulation_timeline(
     df_in = _cast_prediction_dataframe_types(pd.DataFrame(raw_rows))
     suff_mask = df_in["history_completeness"].isin(SUFFICIENT_HISTORY_STATUSES)
     ml_preds_by_idx: dict[int, float] = {}
+    sp_prob_by_idx: dict[int, float] = {}
     if suff_mask.any():
         suff_df = df_in[suff_mask].copy()
         preds_arr = np.clip(reg_pipe.predict(suff_df), a_min=0.0, a_max=None)
+        if is_v2:
+            from src.model_v2 import predict_v2_species_probabilities_batch
+
+            sp_batch = predict_v2_species_probabilities_batch(suff_df)
+            sp_arr = sp_batch.get((species_filter or "all").strip().lower())
+        else:
+            sp_arr = None
         for pos, row_idx in enumerate(suff_df.index):
             ml_preds_by_idx[int(row_idx)] = float(preds_arr[pos])
+            if sp_arr is not None:
+                sp_prob_by_idx[int(row_idx)] = float(sp_arr[pos])
 
     timeline: list[dict[str, Any]] = []
     for idx, row in df_in.iterrows():
@@ -836,6 +862,7 @@ def build_7day_area_simulation_timeline(
                         elevation_m=row.get("grid_elevation_m"),
                         soil_temp_c=row.get("soil_temperature_0_7cm_c"),
                         precip_7d_mm=row.get("precip_lag_7d_mm"),
+                        ml_species_prob=sp_prob_by_idx.get(int(idx)),
                     )
                 else:
                     mult, _ = compute_species_habitat_multiplier(
@@ -997,11 +1024,21 @@ def build_weekly_regional_matrix_and_recommendations(
     df_all = _cast_prediction_dataframe_types(pd.DataFrame(batch_inputs))
     suff_mask = df_all["history_completeness"].isin(SUFFICIENT_HISTORY_STATUSES)
     ml_base_by_idx: dict[int, float] = {}
+    mat_sp_prob_by_idx: dict[int, float] = {}
     if suff_mask.any():
         suff_df = df_all[suff_mask].copy()
         preds_arr = np.clip(reg_pipe.predict(suff_df), a_min=0.0, a_max=None)
+        if is_v2_mat:
+            from src.model_v2 import predict_v2_species_probabilities_batch
+
+            sp_mat_batch = predict_v2_species_probabilities_batch(suff_df)
+            sp_mat_arr = sp_mat_batch.get((species_filter or "all").strip().lower())
+        else:
+            sp_mat_arr = None
         for pos, r_idx in enumerate(suff_df.index):
             ml_base_by_idx[int(r_idx)] = float(preds_arr[pos])
+            if sp_mat_arr is not None:
+                mat_sp_prob_by_idx[int(r_idx)] = float(sp_mat_arr[pos])
 
     candidates: list[dict[str, Any]] = []
     matrix_by_area: dict[str, dict[str, Any]] = {
@@ -1038,6 +1075,7 @@ def build_weekly_regional_matrix_and_recommendations(
                     elevation_m=row.get("grid_elevation_m"),
                     soil_temp_c=row.get("soil_temperature_0_7cm_c"),
                     precip_7d_mm=row.get("precip_lag_7d_mm"),
+                    ml_species_prob=mat_sp_prob_by_idx.get(int(idx)),
                 )
             else:
                 mult, _ = compute_species_habitat_multiplier(

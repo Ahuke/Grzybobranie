@@ -4,7 +4,7 @@
 **Autorzy:** Tomasz Broda (`T7hom`), Dawid Leśniak (`Ahuke`)
 **Obszar pilotażowy:** Województwo dolnośląskie (`TERYT 02`, 30 powiatów, powierzchnia $19\,941{,}7\text{ km}^2$)
 **Okres badawczy:** `2025-09-01` – `2025-11-02` (9 tygodni sezonu jesiennego; historia pogody od `2025-08-01`)
-**Status dokumentu:** Wersja v1.3 (obejmuje ukończone zadania `GRZ-01`–`GRZ-23` oraz publiczne wdrożenie na `https://grzybobranie.streamlit.app/`; pozostało końcowe zamknięcie `GRZ-24`)
+**Status dokumentu:** Wersja końcowa v2.0 (obejmuje pełny zakres `GRZ-01`–`GRZ-24` oraz rozszerzenie produkcyjne `v2`: `hgb_multiseason_v2.1`, 638 kompleksów leśnych BDL i prognozę pogody na żywo `+7 dni`)
 
 ---
 
@@ -19,6 +19,7 @@
 7. [Modelowanie uczenia maszynowego i ewaluacja końcowa](#7-modelowanie-uczenia-maszynowego-i-ewaluacja-końcowa)
 8. [Architektura aplikacji interaktywnej (Streamlit)](#8-architektura-aplikacji-interaktywnej-streamlit)
 9. [Ograniczenia badania, wnioski i planowane rozszerzenia](#9-ograniczenia-badania-wnioski-i-planowane-rozszerzenia)
+10. [Rozwój systemu do wersji produkcyjnej v2 (`hgb_multiseason_v2.1`)](#10-rozwój-systemu-do-wersji-produkcyjnej-v2-hgb_multiseason_v21)
 
 ---
 
@@ -231,9 +232,9 @@ Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/prediction_
 - **Wdrożenie w chmurze i plan awaryjny (`[GRZ-19]`):** aplikacja została wdrożona i przetestowana po restarcie na Streamlit Community Cloud pod publicznym adresem **`https://grzybobranie.streamlit.app/`** (Python `3.12`, konfiguracja `.streamlit/config.toml`, `src/deployment_check.py`, [`docs/deployment_and_runbook.md`](deployment_and_runbook.md) oraz lokalny skrypt awaryjny `scripts/run_local_presentation.ps1`).
 - **Weryfikacja E2E przepływu użytkownika (`[GRZ-23]`):** przetestowano `10/10` scenariuszy użytkownika (`S01–S10`) lokalnie i na instancji chmurowej (`scripts/verify_user_flow_grz23.py`, [`docs/e2e_user_flow_verification.md`](e2e_user_flow_verification.md), `data/processed/e2e_scenarios_report.json`), dodano obsługę pustego filtra przestrzennego, automatyczny fallback na `LIVE_PIPELINE` przy braku `predictions.csv` oraz wbudowany w UI 4-krokowy przewodnik demonstracji (`24/24` testy jednostkowe przechodzą pomyślnie).
 
-### Funkcjonalności w kolejce końcowej:
+### Funkcjonalności domknięte w ramach zamknięcia projektu (`[GRZ-24]`):
 
-- `[ ]` Końcowe odtworzenie pipeline'u i wspólny scenariusz wystąpienia / oddania projektu (`[GRZ-24]`).
+- `[x]` Zweryfikowano odtworzenie potoku, uzupełniono `README.md` (w tym ograniczenia udostępniania `data/raw/` i `.env`) oraz przygotowano wspólny scenariusz demonstracji [`docs/demo_presentation_scenario.md`](demo_presentation_scenario.md) i alternatywy lokalne (`scripts/run_local_presentation.ps1`, `scripts/run_local_presentation.sh`).
 
 ---
 
@@ -241,16 +242,41 @@ Aplikacja uruchomiona w `app.py` (moduły `src/data_loader.py`, `src/prediction_
 
 ### 9.1. Zidentyfikowane ograniczenia
 
-1. **Błąd selekcji (_selection bias_) i nierównomierne pokrycie przestrzenne:** `42,50%` obserwacji pochodzi z 3 powiatów (`0201`, `0214`, `0213`), a 2 powiaty (`0217`, `0262`) nie miały ani jednego raportu.
-2. **Szum pomiarowy etykiety i brak pojedynczych gatunków:** wartości `szt./h` są szacowane przez zbieraczy (częste zaokrąglenia do `10, 15, 20, 30`), a **`55,17%` (`283 / 513`)** wpisów to kosze mieszane lub brak deklaracji gatunku (`NULL`), co uniemożliwia trenowanie osobnych modeli ML dla rzadkich gatunków (kurka `n=10`, maślak `n=11`, kania `n=17`).
-3. **Przybliżenie punktowe pogody i niepełne pokrycie taksacyjne BDL:** pogoda ERA5-Land reprezentuje centroid powiatu (przybliżenie makroklimatyczne, a nie średnią powierzchniową lasów), a szczegółowy skład gatunkowy drzewostanu BDL dostępny jest w próbce dla `18 / 30` powiatów (`80` z `513` raportów ma `NULL` w cechach gatunkowych BDL).
-4. **Korelacja obserwacyjna vs przyczynowość:** w danych obserwacyjnych jednego sezonu jesiennego zmienne pogodowe współwystępują z naturalnym cyklem fenologicznym (przejście wrzesień–październik).
+1. **Błąd selekcji (_selection bias_) i nierównomierne pokrycie przestrzenne:** w próbie MVP z jesieni 2025 `42,50%` obserwacji pochodzi z 3 powiatów (`0201`, `0214`, `0213`), a 2 powiaty (`0217`, `0262`) nie miały ani jednego raportu.
+2. **Szum pomiarowy etykiety i brak pojedynczych gatunków w jednym sezonie:** wartości `szt./h` są szacowane przez zbieraczy (częste zaokrąglenia do `10, 15, 20, 30`), a w próbie jesieni 2025 **`55,17%` (`283 / 513`)** wpisów to kosze mieszane lub brak deklaracji gatunku (`NULL`) — problem ten rozwiązano w wersji `v2` poprzez rozszerzenie zbioru o lata `2022–2025` (`3 523` unikalne obserwacje).
+3. **Przybliżenie punktowe pogody i niepełne pokrycie taksacyjne BDL:** pogoda ERA5-Land reprezentuje siatkę ~9 km (`0.1°`), a w wariancie `v1` szczegółowy skład gatunkowy drzewostanu BDL dostępny był w próbce dla `18 / 30` powiatów (`80` z `513` raportów miało `NULL` w cechach gatunkowych BDL); w wariancie `v2` zastąpiono go warstwą **638 fizycznych kompleksów leśnych BDL**.
+4. **Korelacja obserwacyjna vs przyczynowość:** w danych obserwacyjnych zmienne pogodowe współwystępują z naturalnym cyklem fenologicznym (przejście lato–jesień–zima).
 
 ### 9.2. Oddzielenie wykonanych funkcji od planowanych rozszerzeń (Post-MVP)
 
-| Zrealizowane w MVP (stan obecny)                                                          | Planowane rozszerzenia (Post-MVP)                                          |
-| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Automatyczny ETL raportów `grzyby.pl`, pogody Open-Meteo i cech BDL (`GRZ-07`–`10`)       | Cykliczne automatyczne odświeżanie i przyrostowe pobieranie prognoz pogody |
-| Predykcja na poziomie powiatu (`TERYT 02`, 30 powiatów) bez fałszywej precyzji (`GRZ-08`) | Analiza i renderowanie w skali pojedynczych nadleśnictw / wydzieleń BDL    |
-| Odległość w linii prostej (Haversine) i centroid powiatowy (`GRZ-04`, `GRZ-12`)           | Czas dojazdu drogowego (OSRM / routing) i dane radarowe IMGW w siatce 1 km |
-| Model ogólny `"all"` + wskaźnik siedliskowy gatunków                                      | Dedykowane modele wielogatunkowe po zebraniu wieloletniej próby raportów   |
+| Zrealizowane w projekcie (`MVP v1` + rozszerzenie `v2`) | Planowane rozszerzenia (Post-MVP) |
+| --- | --- |
+| Automatyczny ETL raportów `grzyby.pl` (`2022–2025`), pogody Open-Meteo (archiwum + live `+7 dni`) i warstw BDL (`638` kompleksów leśnych) | Cykliczne automatyczne odświeżanie i przyrostowe pobieranie prognoz pogody |
+| Predykcja w skali 30 powiatów (`v1`) oraz 638 fizycznych kompleksów leśnych BDL (`v2`) z bezpośrednią pinezką Google Maps | Czas dojazdu drogowego (OSRM / routing) i dane radarowe IMGW w siatce 1 km |
+| Odległość w linii prostej (Haversine) do centroidu oraz geolokalizacja GPS (`src/location_service.py`) | System kont użytkowników i dodawanie nowych obserwacji bezpośrednio w aplikacji |
+| Model ogólny `v1` + wielosezonowy model monotoniczny `v2` (`hgb_multiseason_v2.1`) oraz 5 klasyfikatorów gatunkowych (`ROC-AUC 0,63–0,74`) | Dalsze doszkalanie na kolejnych sezonach po 2025 r. i kalibracja niepewności |
+
+---
+
+## 10. Rozwój systemu do wersji produkcyjnej v2 (`hgb_multiseason_v2.1`)
+
+Po zamknięciu zakresu MVP (`v1`) system został rozbudowany na gałęzi `main` do wersji **`v2`** (`app.py`, podczas gdy klasyczny dashboard audytowy zachowano w `app_v1_classic.py`), usuwając główne ograniczenia zidentyfikowane w trakcie prac nad MVP:
+
+| Obszar | Wersja MVP (`v1`) | Wersja produkcyjna (`v2`) |
+|---|---|---|
+| **Punkt wyjścia użytkownika** | Ręczny wybór powiatu/daty w panelu bocznym | Pasek lokalizacji u góry (`src/location_service.py`): miejscowość/wieś/powiat lub **Użyj mojego GPS** |
+| **Horyzont czasu i pogoda** | Wyłącznie archiwum jesień 2025 (`predictions.csv`) | Pogoda na żywo + prognoza **+7 dni** z Open-Meteo (`src/live_weather.py`): klikalna oś **Dziś .. +7 dni** + tryb *Archiwum zbiorów* |
+| **Dokładność na mapie** | 30 dużych poligonów powiatów | **638 fizycznych kompleksów leśnych BDL** (`src/forest_grid_service.py`, miasta/pola wycięte) + pinezka Google Maps |
+| **Rekomendacja gatunków** | Ręczny mnożnik siedliskowy wagi powiatu | **5 osobnych klasyfikatorów ML gatunków** (`models/species_pipeline_v2.joblib`) z fenologią, wysokością n.p.m. i składem BDL |
+| **Interfejs (`UI/UX`)** | Rozbudowany dashboard akademicki | Układ `1 → 2 → 3`: lokalizacja → oś `+7 dni` → 3 karty odpowiedzi (*Werdykt*, *Najlepszy las + weekend*, *5 gatunków*) → mapa lasów |
+
+### 10.1. Wielosezonowy zbiór `2022–2025` i model monotoniczny `hgb_multiseason_v2.1`
+- **Rozszerzone dane treningowe (`scripts/fetch_grzyby_multiseason.py`, `scripts/align_multiseason_weather.py`):** zebrano **`3 523` unikalnych obserwacji** z lat `2022–2025` (`3 900` rekordów treningowych wraz z `54` kotwicami poza sezonem i suszą; wagi czasowe sezonów: `2022: 0.5`, `2023: 0.95`, `2024: 0.85`, `2025: 1.8`).
+- **Architektura z więzami monotonicznymi (`src/model_v2.py`, `scripts/train_model_v2.py`):** `V2DomainFeatureProcessor` + `TransformedTargetRegressor(log1p/expm1)` oparty na `HistGradientBoostingRegressor(loss='absolute_error')` z jawnymi więzami monotonicznymi `monotonic_cst` (`+1` dla opadów `14–21d`, wilgotności gleby i lesistości; `-1` dla liczby nocy z przymrozkiem `frost_nights_lag_7d_count`).
+- **Weryfikacja zachowania fizycznego (*sanity checks*, `models/model_v2_metadata.json`):**
+  - jesień sucha: **`1,38 szt./h`**, jesień mokra: **`21,31 szt./h`**, mróz zimowy: **`0,22 szt./h`** (`monotonic_wet_ge_dry = True`).
+- **Wyniki walidacji czasowej i wielosezonowej:**
+  - *Leave-2025-Out* (trening `2022–2024`, $N = 2\,910$ $\rightarrow$ test cały rok `2025`, $N = 775$): **MAE = `12,196 szt./h`**, **RMSE = `17,184 szt./h`**, **Spearman $\rho = +0,4908$**, $R^2 = +0,0262$.
+  - Odłożony test jesień 2025 (poziom lasu BDL, $N = 138$): **MAE = `14,858 szt./h`**, **RMSE = `20,968 szt./h`** (poprawa względem `22,293` w `v1`), **Spearman $\rho = +0,3197$**, dodatnie **$R^2 = +0,0771$**.
+- **Skuteczność 5 klasyfikatorów gatunkowych (`ROC-AUC` na teście roku 2025):**
+  - `podgrzybek_brunatny`: **`0,7368`** (`n=393`), `borowik_szlachetny`: **`0,6831`** (`n=309`), `kania`: **`0,6829`** (`n=96`), `kurka`: **`0,6479`** (`n=96`), `maslak_zwyczajny`: **`0,6255`** (`n=167`).

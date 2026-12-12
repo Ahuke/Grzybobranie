@@ -7,7 +7,7 @@
 ## 1. Szybki start — instalacja i uruchomienie aplikacji (`[GRZ-02]`, `[GRZ-05]`, `[GRZ-06]`, `[GRZ-12]`)
 
 ### Wymagania wstępne
-- **Python 3.11+** (zalecane użycie wirtualnego środowiska `.venv`)
+- **Python 3.11+** (zalecane użycie wirtualnego środowiska `.venv`; do wczytania modeli z repozytorium wymagany **`scikit-learn>=1.9.0`** zgodnie z `requirements.txt`)
 
 ### Krok 1: Utworzenie środowiska wirtualnego i instalacja zależności
 
@@ -66,6 +66,12 @@ python scripts/train_model.py                # 6. Trening potoku Random Forest i
 python scripts/refresh_demo_data.py          # 7. Atomowe odtworzenie predictions.csv i manifestu ([GRZ-20])
 python scripts/evaluate_heldout_errors.py    # 8. Ocena na teście Out-of-Time i analiza błędów ([GRZ-17])
 python scripts/verify_user_flow_grz23.py     # 9. Weryfikacja 10 scenariuszy E2E ([GRZ-23])
+
+# Opcjonalnie — odtworzenie rozszerzonego potoku produkcyjnego v2 (2022-2025, 638 lasów BDL):
+python scripts/build_bdl_forest_units.py     # Budowa warstwy 638 kompleksów leśnych BDL
+python scripts/fetch_grzyby_multiseason.py   # Zbiór wielosezonowy 2022-2025
+python scripts/align_multiseason_weather.py  # Pogoda ERA5-Land dla 2022-2025
+python scripts/train_model_v2.py             # Trening hgb_multiseason_v2.1 + 5 modeli gatunków
 ```
 Wykonanie przykładowej predykcji z gotowego artefaktu bez ponownego treningu (`models/example_input.json` $\rightarrow$ `models/example_output.json`):
 ```bash

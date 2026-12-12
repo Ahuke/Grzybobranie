@@ -1,6 +1,6 @@
 # Wspólny scenariusz wystąpienia i demonstracji (`[GRZ-24]`)
 
-> **Forma zaliczenia:** Pokaz działającej aplikacji na żywo (`https://grzybobranie.streamlit.app/`) + omówienie wyników na podstawie sprawozdania projektowego (`docs/sprawozdanie_projektowe.md`).  
+> **Forma zaliczenia:** Pokaz działającej aplikacji na żywo (`https://grzybobranie.streamlit.app/`, wersja **v2**) + omówienie wyników na podstawie sprawozdania projektowego (`docs/sprawozdanie_projektowe.md`).  
 > **Zespół:** **Tomasz Broda (`T7hom`)** oraz **Dawid Leśniak (`Ahuke`)**  
 > **Czas wystąpienia:** ~10–12 minut (część badawczo-danowa + część modelowo-aplikacyjna + pytania)
 
@@ -10,41 +10,41 @@
 
 | Wariant | Adres / Polecenie | Rola na prezentacji |
 |---|---|---|
-| **1. Wersja główna (Chmura)** | **`https://grzybobranie.streamlit.app/`** *(Streamlit Community Cloud)* | Domyślne źródło pokazu na żywo (`is_demo = False`, tryb `[ML] Mapa prognoz modelu Random Forest`). *Przed zajęciami warto otworzyć link 5 min wcześniej w celu wybudzenia kontenera.* |
+| **1. Wersja główna (Chmura — `v2`)** | **`https://grzybobranie.streamlit.app/`** *(Streamlit Community Cloud)* | Domyślny pokaz na żywo (`app.py`): prognoza na żywo `+7 dni`, lokalizacja/GPS, 638 lasów BDL i 5 modeli gatunków. *Przed zajęciami warto otworzyć link 5 min wcześniej w celu wybudzenia kontenera.* |
 | **2. Alternatywa lokalna (Plan B — Windows)** | `.\scripts\run_local_presentation.ps1` *(lub `streamlit run app.py`)* | Natychmiastowe uruchomienie z lokalnego dysku na `http://localhost:8501` w razie braku internetu lub awarii chmury. |
 | **3. Alternatywa lokalna (Plan B — macOS/Linux)** | `./scripts/run_local_presentation.sh` | Odpowiednik skryptu awaryjnego na macOS/Linux (weryfikuje artefakty i startuje Streamlit). |
-| **4. Wersja demonstracyjna UI (`MOCK`)** | Przełącznik w panelu bocznym: **`[DEMO] Próbka interfejsu (Sprint 1)`** (`data/demo/`, `is_demo = True`) | Wyraźnie oznaczona pomarańczowym banerem wersja demonstracyjna z syntetycznymi danymi ze Sprintu 1 — nigdy nie mieszana z produkcyjnymi predykcjami ani treningiem. |
+| **4. Klasyczny dashboard audytowy (`v1`) + tryb `MOCK`** | `streamlit run app_v1_classic.py` *(przełącznik `[DEMO] Próbka interfejsu (Sprint 1)`, `data/demo/`, `is_demo = True`)* | Wersja klasyczna MVP z audytem 1:1 oraz wyraźnie oznaczoną pomarańczowym banerem próbką `is_demo = True` (nigdy nie mieszaną z predykcjami produkcyjnymi). |
 
 ---
 
 ## 2. Podział ról i przebieg wystąpienia (`Warunek #4`)
 
-### Część I — Tomasz (`T7hom`, ~5 min): Dane, GIS, EDA, Protokół i Ocena Uczciwości
-1. **Problem i źródła danych (wspomagane widokiem `[OBSERWACJE]` w aplikacji):**
-   - Dlaczego jesień `2025` (`01.09 – 02.11.2025`, `518` $\rightarrow$ `513` raportów z `grzyby.pl` za zgodą autora portalu + `30` powiatów Dolnego Śląska z PRG/BDL + `2 910` rekordów Open-Meteo ERA5-Land z `31`-dniowym buforem od `01.08`).
-   - Rozróżnienie `NULL` vs `0.0 szt./h` (`45` jawnych pustych koszyków vs `2` powiaty bez raportów: `0217`, `0262`) oraz unikanie pozornej dokładności (`479` punktów precyzyjnych vs `34` raporty powiatowe).
-2. **Odkrycia z EDA (`docs/eda_and_lag_analysis.md` / sprawozdanie):**
+### Część I — Tomasz (`T7hom`, ~5 min): Dane, GIS, EDA, Protokół i Ewaluacja
+1. **Problem, źródła danych i czyszczenie (`[GRZ-03]`–`[GRZ-10]`):**
+   - Ewolucja zbioru: od pilotażu jesień `2025` (`518` $\rightarrow$ `513` raportów z `grzyby.pl` + `30` powiatów Dolnego Śląska + `2 910` rekordów Open-Meteo ERA5-Land) po rozszerzenie wielosezonowe `2022–2025` (`3 523` unikalne obserwacje).
+   - Rozróżnienie `NULL` vs `0.0 szt./h` oraz unikanie pozornej dokładności (`point_precise` vs `county_aggregate` w `v1`, a następnie fizyczna warstwa **638 kompleksów leśnych BDL** w `v2`).
+2. **Odkrycia z EDA (`docs/eda_and_lag_analysis.md`):**
    - **Obfitość raportów $\neq$ obfitość grzybów:** w weekendy jest **2,61× więcej raportów**, ale mediana wydajności jest identyczna (`15,0` vs `15,0 szt./h`, $p = 0{,}7259$).
    - **Efekt opóźnienia (*Lag Effect*):** liczba dni deszczowych w oknie 14–21 dni (`rainy_days_lag_21d`: $\rho = +0{,}368, p < 10^{-12}$) jest znacznie silniejszym sygnałem niż surowa suma milimetrów z ostatnich 7 dni ($r = -0{,}101$).
-3. **Protokół czasowy i uczciwa ocena na teście (`[GRZ-13]`, `[GRZ-17]`):**
-   - Sztywny podział *Out-of-Time* (`Train = 386` do `12.10`, `Test = 127` od `13.10`) i cechy *Point-in-Time* (`issued_at = t - H`).
-   - Granice zaufania: na `H = 1` model bije baseline (`MAE = 14,67` vs `15,29 szt./h`, `Macro-F1 = 0,4518` vs `0,3918`), ale na `H = 2, 3` klasyfikator spada poniżej baseline'u (`0,369–0,381`), a skrajne wysypy (`100 szt./h` w pow. milickim) są zaniżane.
+3. **Protokół czasowy, baseline i granice zaufania (`[GRZ-13]`, `[GRZ-17]`):**
+   - Sztywny podział *Out-of-Time* (`Train = 386`, `Test = 127`) i cechy *Point-in-Time* (`issued_at = t - H`).
+   - Uczciwa ocena ograniczeń `v1` (degradacja klasyfikatora na `H = 2, 3`, zaniżanie skrajnych wysypów `100 szt./h`) oraz motywacja przejścia na model `v2` z więzami monotonicznymi.
 
-### Część II — Dawid (`Ahuke`, ~5 min): Pipeline ML, Mapa Prognoz i Przepływ Użytkownika na Żywo
-1. **Architektura potoku ML (`[GRZ-14]`, `[GRZ-16]`):**
-   - Potok `Random Forest` (`rf_pipeline_v1.0`): *Empirical Bayes Target Encoding* powiatów fitowane tylko na `Train`, wskaźniki braków `add_indicator=True` dla `12` powiatów bez taksacji BDL oraz porównanie z `GradientBoostingRegressor`.
-   - Pokaz w aplikacji na żywo (`https://grzybobranie.streamlit.app/`): domyślny scenariusz **`Szczyt października (2025-10-19)`**, przełączenie na **`Wczesny październik (2025-10-05)`** + horyzont **`+2 dni`** (przeliczenie na żywo z `.joblib`), filtr gatunku **`Borowik szlachetny`**.
-2. **Ranking obszarów i Panel jakości danych (`[GRZ-21]`, `[GRZ-18]`):**
-   - Ustawienie punktu startowego (`Wrocław`) i promienia (`60 km`) $\rightarrow$ pokaz **Rankingu obszarów** (geodezyjna odległość Haversine do centroidu powiatu, wyraźne zastrzeżenie, że nie jest to nawigacja drogowa).
-   - Otwarcie **Panelu informacji o wyniku i jakości danych** pod mapą: wyjaśnienie koloru `HEX`, okna `21d`, szacunku `szt./h` z raportów, braku lokalnej pewności statystycznej i braku obietnicy gwarantowanych zbiorów.
-3. **Przypadki brzegowe i odtwarzalność (`[GRZ-20]`, `[GRZ-23]`):**
-   - Wybór scenariusza **`Niepełna historia 21d (2025-08-11)`** $\rightarrow$ neutralny szary kolor `#B4B4B0`, status `NIEDOSTĘPNY (NULL)` i pozycja `—` na końcu rankingu.
-   - Krótka informacja o banerze `STALE_ARCHIVE` (oznaczenie archiwum sezonu 2025) oraz zakładce **Audyt zgodności 1:1 mapy z bezpośrednim wywołaniem `.joblib`**.
+### Część II — Dawid (`Ahuke`, ~5 min): Model v2, Prognoza na Żywo `+7 dni` i Mapa 638 Lasów BDL
+1. **Architektura Modelu v2 (`hgb_multiseason_v2.1` + 5 klasyfikatorów gatunków):**
+   - `HistGradientBoostingRegressor` z transformacją `log1p/expm1` i więzami monotonicznymi `monotonic_cst` (więcej opadu/wilgotności = wyższa prognoza, mróz = spadek: jesień sucha `1,38` vs mokra `21,31` vs mróz `0,22 szt./h`).
+   - Wyniki *Leave-2025-Out* (`2022–2024` $\rightarrow$ `2025`, $N = 775$): `MAE = 12,20 szt./h`, `Spearman = +0,4908`, `ROC-AUC` gatunków `0,63–0,74`.
+2. **Pokaz aplikacji v2 na żywo (`https://grzybobranie.streamlit.app/`, układ `1 → 2 → 3`):**
+   - **Krok 1 (Lokalizacja):** wpisanie miejscowości/powiatu (lub kliknięcie **Użyj mojego GPS** w `location_service.py`).
+   - **Krok 2 (Oś 8 dni na żywo):** kliknięcie kafelków **Dziś .. +7 dni** zasilanych na żywo z Open-Meteo (`live_weather.py`) + pokaz trybów *Wybrany dzień* oraz *Archiwum zbiorów*.
+   - **Krok 3 (Werdykt + 638 lasów BDL):** 3 karty odpowiedzi (*Werdykt*, *Najlepszy las + weekend*, *5 gatunków*) oraz interaktywna mapa **638 fizycznych kompleksów leśnych BDL** (miasta i pola wycięte, bezpośrednia **pinezka do Google Maps**).
+3. **Jakość danych i tryb klasyczny / awaryjny:**
+   - Wskazanie panelu bocznego z opcjami zaawansowanymi, informacjami o ograniczeniach (`GRZ-17`, `GRZ-18`) oraz opcjonalnie klasycznego dashboardu audytowego (`app_v1_classic.py`).
 
 ---
 
 ## 3. Krótka lista odpowiedzi na pytania prowadzącego (Q&A)
 
-- **Dlaczego dane są z jesieni 2025?** — To ostatni zamknięty, pełny sezon jesienny (9 tygodni: `01.09–02.11.2025`) z archiwum `grzyby.pl`, dobrany dla pełnej powtarzalności badań, podziału czasowego i braku ciągłego scrapingu na żywo w aplikacji.
-- **Dlaczego `R²` wynosi około `0`?** — W podziale czasowym średnia testu (`24,76 szt./h`) jest wyższa niż treningu (`16,55 szt./h`), przez co metryką główną jest `MAE` (`14,67` vs `15,29` baseline) i korelacja rangowa `Spearman ρ` (`+0,366`).
-- **Czy `Pewność` / `class_probabilities` to prawdopodobieństwo znalezienia grzybów?** — Nie, zarówno w aplikacji, jak i w dokumentacji jawnie wskazujemy, że jest to heurystyczny wskaźnik kompletności/dopasowania siedliska i nieskalibrowane głosy drzew.
+- **Dlaczego w bazie są lata 2022–2025, a w audycie MVP była jesień 2025?** — W Sprincie 1–2 zamroziliśmy 9 tygodni jesieni 2025 (`513` raportów) do szybkiego audytu, prototypu i porównania baseline'ów; następnie w `v2` rozszerzyliśmy ten sam zwalidowany potok na sezony `2022–2025` (`3 523` obserwacje), co pozwoliło wytrenować 5 osobnych klasyfikatorów gatunkowych.
+- **Jak działa prognoza na „Dziś .. +7 dni” bez przecieku?** — Dla przeszłości używamy ściśle archiwalnych okien `[t - k, t - 1]`, a dla dni bieżących i przyszłych (`Dziś .. +7 dni`) łączymy ostatnie 21 dni obserwacji z prognozą pogody Open-Meteo (`src/live_weather.py`).
+- **Czy `Pewność` / `class_probabilities` to skalibrowane prawdopodobieństwo?** — Dla regresji i wskaźnika dopasowania siedliska jawnie zaznaczamy w aplikacji i dokumentacji, że są to szacunki/wskaźniki heurystyczne, a nie gwarancja zbioru w lesie.
